@@ -180,6 +180,74 @@ const checkVisibility = function (element) {
   }
 };
 
+// Collect every element (including those inside open shadow roots) that has overflowing content
+// and a scrollable overflow style, in the given direction.
+const collectScrollableCandidates = function (direction) {
+  const results = [];
+  const overflowProp = direction === "x" ? "overflow-x" : "overflow-y";
+  const props = scrollProperties[direction];
+  const visit = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) visit(el.shadowRoot);
+      if (el.scrollHeight == null || el[props.max] <= el[props.viewSize] + 1) continue;
+      const style = globalThis.getComputedStyle(el);
+      if (!["auto", "scroll", "overlay"].includes(style.getPropertyValue(overflowProp))) continue;
+      if (!shouldScroll(el, direction)) continue;
+      const rect = el.getBoundingClientRect();
+      const width = Math.min(rect.right, globalThis.innerWidth) - Math.max(rect.left, 0);
+      const height = Math.min(rect.bottom, globalThis.innerHeight) - Math.max(rect.top, 0);
+      if (width <= 0 || height <= 0) continue;
+      results.push({ element: el, area: width * height, rect });
+    }
+  };
+  visit(document);
+  return results;
+};
+
+// Find the best element to scroll: the scrollable element under the center of the viewport if
+// there is one, otherwise the largest visible scrollable element.
+const findBestScrollableElement = function (direction) {
+  const scrollingElement = getScrollingElement();
+  if (scrollingElement && scrollingElement.scrollHeight > globalThis.innerHeight + 1) {
+    const overflow = globalThis.getComputedStyle(scrollingElement).getPropertyValue("overflow-y");
+    if (overflow !== "hidden") return scrollingElement;
+  }
+  const candidates = collectScrollableCandidates(direction);
+  if (candidates.length == 0) return null;
+  const cx = globalThis.innerWidth / 2, cy = globalThis.innerHeight / 2;
+  const underCenter = candidates.filter(({ rect }) =>
+    rect.left <= cx && cx <= rect.right && rect.top <= cy && cy <= rect.bottom
+  );
+  const pool = underCenter.length > 0 ? underCenter : candidates;
+  pool.sort((a, b) => b.area - a.area);
+  return pool[0].element;
+};
+
+// On single-page apps (e.g. chat sites), the element we previously chose to scroll can be removed
+// from the DOM when the app re-renders, and the main scroller is often an inner div rather than the
+// document. Pick a fresh scrollable element when the remembered one is stale or can't scroll.
+const refreshActivatedElement = function () {
+  if (activatedElement && !activatedElement.isConnected) {
+    activatedElement = null;
+  }
+  if (!activatedElement) {
+    activatedElement = (getScrollingElement() && firstScrollableElement()) ||
+      getScrollingElement();
+  }
+};
+
+const findScrollableElementWithFallback = function (direction, amount, factor) {
+  let element = findScrollableElement(activatedElement, direction, amount, factor);
+  if (!isScrollableElement(element, direction, amount, factor)) {
+    const best = findBestScrollableElement(direction);
+    if (best) {
+      activatedElement = best;
+      element = best;
+    }
+  }
+  return element;
+};
+
 // How scrolling is handled by CoreScroller.
 //   - For jump scrolling, the entire scroll happens immediately.
 //   - For smooth scrolling with distinct key presses, a separate animator is initiated for each key
@@ -389,10 +457,7 @@ const Scroller = {
       return;
     }
 
-    if (!activatedElement) {
-      activatedElement = (getScrollingElement() && firstScrollableElement()) ||
-        getScrollingElement();
-    }
+    refreshActivatedElement();
     if (!activatedElement) {
       return;
     }
@@ -400,22 +465,19 @@ const Scroller = {
     // Avoid the expensive scroll calculation if it will not be used. This reduces costs during
     // smooth, continuous scrolls, and is just an optimization.
     if (!CoreScroller.wouldNotInitiateScroll()) {
-      const element = findScrollableElement(activatedElement, direction, amount, factor);
+      const element = findScrollableElementWithFallback(direction, amount, factor);
       const elementAmount = factor * getDimension(element, direction, amount);
       return CoreScroller.scroll(element, direction, elementAmount, continuous);
     }
   },
 
   scrollTo(direction, pos) {
-    if (!activatedElement) {
-      activatedElement = (getScrollingElement() && firstScrollableElement()) ||
-        getScrollingElement();
-    }
+    refreshActivatedElement();
     if (!activatedElement) {
       return;
     }
 
-    const element = findScrollableElement(activatedElement, direction, pos, 1);
+    const element = findScrollableElementWithFallback(direction, pos, 1);
     const amount = getDimension(element, direction, pos) -
       element[scrollProperties[direction].axisName];
     return CoreScroller.scroll(element, direction, amount);

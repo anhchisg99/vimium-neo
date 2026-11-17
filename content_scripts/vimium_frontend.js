@@ -179,6 +179,10 @@ let previousUrl = globalThis.document?.location.href;
 // When we're informed by the background page that a URL in this tab has changed, we check if we
 // have the correct enabled state (but only if this frame has the focus).
 const checkEnabledAfterURLChange = forTrusted(function (_request) {
+  if (extensionHasBeenUnloaded()) {
+    onUnload();
+    return;
+  }
   // The background page can't tell if the URL has actually changed after a client-side
   // history.pushState call. To limit log spam, ignore spurious URL change events where the URL
   // didn't actually change.
@@ -240,6 +244,10 @@ const installListeners = Utils.makeIdempotent(function () {
 
 // Whenever we get the focus, check if we should be enabled.
 const onFocus = forTrusted(function (event) {
+  if (extensionHasBeenUnloaded()) {
+    onUnload();
+    return;
+  }
   if (event.target === window) {
     checkIfEnabledForUrl();
   }
