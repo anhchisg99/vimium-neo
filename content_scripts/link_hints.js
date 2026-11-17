@@ -504,9 +504,12 @@ class LinkHintsMode {
     // Append these markers as top level children instead of as child nodes to the link itself,
     // because some clickable elements cannot contain children, e.g. submit buttons.
     const markerEls = this.hintMarkers.filter((m) => m.isLocalMarker()).map((m) => m.element);
+    // Insert all markers in a single DOM operation rather than one at a time.
+    const fragment = document.createDocumentFragment();
     for (const el of markerEls) {
-      this.containerEl.appendChild(el);
+      fragment.appendChild(el);
     }
+    this.containerEl.appendChild(fragment);
 
     // TODO(philc): 2024-03-27 Remove this hasPopoverSupport check once Firefox has popover support.
     // Also move this CSS into vimium.css.
@@ -1464,9 +1467,10 @@ const LocalHints = {
     if (stack == null) {
       stack = [];
     }
-    const element = root.elementsFromPoint
-      ? root.elementsFromPoint(x, y)[0]
-      : root.elementFromPoint(x, y);
+    // elementFromPoint is much cheaper than elementsFromPoint, which builds the full stack of
+    // elements at the point. We only need the topmost element, and this is called up to 5 times for
+    // every hint candidate.
+    const element = root.elementFromPoint(x, y);
 
     if (stack.includes(element)) {
       return element;
