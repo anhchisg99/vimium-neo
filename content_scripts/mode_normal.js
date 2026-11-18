@@ -721,10 +721,13 @@ class SmartInputSelector extends Mode {
     inputs.forEach((input, i) => {
       const rect = input.getBoundingClientRect();
       const marker = DomUtils.createElement("div");
-      marker.className = "vimium-reset internal-vimium-hint-marker vimiumHintMarker";
+      // Styled in vimium.css (class vimiumInputNumber), separately from link hints.
+      marker.className = "vimium-reset internal-vimium-hint-marker vimiumInputNumber";
       marker.style.left = rect.left + globalThis.scrollX + "px";
       marker.style.top = rect.top + globalThis.scrollY + "px";
-      marker.textContent = String(i + 1);
+      const label = DomUtils.createElement("span");
+      label.textContent = String(i + 1);
+      marker.appendChild(label);
       container.appendChild(marker);
     });
     this.container = container;

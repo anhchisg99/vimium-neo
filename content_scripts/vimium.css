@@ -145,6 +145,20 @@ div.internal-vimium-input-hint {
   pointer-events: none;
 }
 
+/* Numbers shown next to inputs by the focusInputSmart command (Catppuccin Frappe). */
+
+div.internal-vimium-hint-marker.vimiumInputNumber {
+  padding: 3px 4px;
+  background: #a6d189;
+  border: solid 1px #292c3c;
+  box-shadow: none;
+}
+
+div.internal-vimium-hint-marker.vimiumInputNumber span {
+  color: #292c3c;
+  text-shadow: none;
+}
+
 div.internal-vimium-selected-input-hint {
   background-color: rgba(255, 102, 102, 0.3);
   border: solid 1px #993333 !important;
