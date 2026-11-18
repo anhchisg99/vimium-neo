@@ -186,6 +186,13 @@ const list = [
   },
 
   {
+    name: "focusInputSmart",
+    desc: "Focus an input: the only one, or pick by number (prefers dialogs, last click, search)",
+    group: "navigation",
+    noRepeat: true,
+  },
+
+  {
     name: "LinkHints.activateMode",
     desc: "Open a link in the current tab",
     options: {

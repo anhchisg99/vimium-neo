@@ -369,6 +369,39 @@ const NormalModeCommands = {
     return new FocusSelector(hints, visibleInputs, selectedInputIndex);
   },
 
+  // Smart input focus, bound to <enter> by default.
+  //  - A single candidate input is focused straight away. With several, numbered hints (1, 2, 3...)
+  //    are shown; type a number to focus that input. <enter> picks #1.
+  //  - Candidates are narrowed to an open dialog (e.g. a Facebook post), then the input nearest to
+  //    the last click (e.g. a Facebook chat box), then a search input.
+  //  - The input is blurred again after the user submits it with <enter>.
+  focusInputSmart() {
+    const active = document.activeElement;
+    // <enter> is now bound in normal mode, so keep it working on focused links and buttons.
+    if (active && active !== document.body && !DomUtils.isEditable(active)) {
+      const role = (active.getAttribute("role") || "").toLowerCase();
+      if (
+        ["a", "button", "summary", "select"].includes(active.localName) ||
+        ["button", "link", "menuitem", "tab", "checkbox", "radio"].includes(role)
+      ) {
+        active.click();
+        return;
+      }
+    }
+
+    const inputs = SmartInputFocus.visibleInputs();
+    if (inputs.length === 0) {
+      HUD.show("There are no inputs to focus.", 1000);
+      return;
+    }
+    const { chosen, candidates } = SmartInputFocus.choose(inputs);
+    if (chosen) {
+      SmartInputFocus.focus(chosen);
+      return;
+    }
+    return new SmartInputSelector(candidates.slice(0, 9));
+  },
+
   "LinkHints.activateMode": LinkHints.activateMode.bind(LinkHints),
   "LinkHints.activateModeToOpenInNewTab": LinkHints.activateModeToOpenInNewTab.bind(LinkHints),
   "LinkHints.activateModeToOpenInNewForegroundTab": LinkHints.activateModeToOpenInNewForegroundTab
@@ -525,6 +558,182 @@ function findElementWithRelValue(value) {
         return el;
       }
     }
+  }
+}
+
+// Helpers for the focusInputSmart command.
+const SmartInputFocus = {
+  // The most recent mouse click, used to find the input nearest to it.
+  lastClick: null,
+
+  isFacebook() {
+    const host = globalThis.location.hostname;
+    return /(^|\.)(facebook|messenger)\.com$/.test(host);
+  },
+
+  visibleInputs() {
+    const resultSet = DomUtils.evaluateXPath(
+      textInputXPath,
+      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+    );
+    const inputs = [];
+    for (let i = 0; i < resultSet.snapshotLength; i++) {
+      const element = resultSet.snapshotItem(i);
+      if (DomUtils.getVisibleClientRect(element, true)) {
+        inputs.push(element);
+      }
+    }
+    return inputs;
+  },
+
+  isSearch(element) {
+    if (element.type === "search" || element.closest('[role="search"]')) {
+      return true;
+    }
+    if ((element.getAttribute("role") || "").toLowerCase() === "searchbox") {
+      return true;
+    }
+    const text = [
+      element.name,
+      element.id,
+      element.placeholder,
+      element.getAttribute("aria-label"),
+    ].join(" ").toLowerCase();
+    return /search|tìm kiếm|tim kiem|\bq\b/.test(text);
+  },
+
+  distanceToClick(element, click) {
+    const r = element.getBoundingClientRect();
+    const dx = Math.max(r.left - click.x, 0, click.x - r.right);
+    const dy = Math.max(r.top - click.y, 0, click.y - r.bottom);
+    return Math.hypot(dx, dy);
+  },
+
+  // Returns { chosen, candidates }. `chosen` is set when there's an unambiguous input to focus;
+  // otherwise `candidates` is the list, best first, to offer as numbered hints.
+  choose(inputs) {
+    let candidates = inputs;
+
+    // 1. If a dialog containing inputs is open (e.g. a Facebook post), only consider its inputs. If
+    // the user clicked inside one of several dialogs, use that one; else use the topmost.
+    const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]'))
+      .filter((d) => candidates.some((el) => d.contains(el)));
+    if (dialogs.length > 0) {
+      const clicked = this.lastClick && this.lastClick.target &&
+        dialogs.find((d) => d.contains(this.lastClick.target));
+      const dialog = clicked || dialogs[dialogs.length - 1];
+      candidates = candidates.filter((el) => dialog.contains(el));
+    }
+    if (candidates.length === 1) {
+      return { chosen: candidates[0], candidates };
+    }
+
+    // 2. On Facebook/Messenger, prefer the input nearest to where the user last clicked (e.g. a
+    // chat box).
+    const click = this.lastClick;
+    if (this.isFacebook() && click && (Date.now() - click.time) < 60000) {
+      const ranked = candidates
+        .map((element) => ({ element, distance: this.distanceToClick(element, click) }))
+        .sort((a, b) => a.distance - b.distance);
+      if (ranked[0].distance <= 300) {
+        return { chosen: ranked[0].element, candidates };
+      }
+    }
+
+    // 3. Prefer a search input.
+    const search = candidates.filter((el) => this.isSearch(el));
+    if (search.length === 1) {
+      return { chosen: search[0], candidates };
+    }
+    candidates = [...search, ...candidates.filter((el) => !search.includes(el))];
+    return { chosen: null, candidates };
+  },
+
+  // Focus `element`, and blur it again once the user submits it with <enter>.
+  focus(element) {
+    DomUtils.simulateSelect(element);
+    new InsertMode({
+      singleton: "post-find-mode/focus-input",
+      targetElement: element,
+      indicator: false,
+    });
+    const onKeyDown = (event) => {
+      if (
+        event.key !== "Enter" || event.shiftKey || event.isComposing ||
+        document.activeElement !== element && !element.contains(document.activeElement)
+      ) {
+        return;
+      }
+      cleanup();
+      // Let the page handle the submit first.
+      setTimeout(() => element.blur(), 100);
+    };
+    const cleanup = () => {
+      globalThis.removeEventListener("keydown", onKeyDown, true);
+      element.removeEventListener("blur", cleanup);
+    };
+    globalThis.addEventListener("keydown", onKeyDown, true);
+    element.addEventListener("blur", cleanup);
+  },
+};
+
+// Remember where the user last clicked.
+globalThis.addEventListener("mousedown", (event) => {
+  SmartInputFocus.lastClick = {
+    x: event.clientX,
+    y: event.clientY,
+    target: event.target,
+    time: Date.now(),
+  };
+}, true);
+
+// Shows a number next to each candidate input; typing a number focuses that input.
+class SmartInputSelector extends Mode {
+  constructor(inputs) {
+    super();
+    super.init({
+      name: "smart-input-selector",
+      indicator: "Type a number to focus an input",
+      exitOnEscape: true,
+      exitOnClick: true,
+      suppressAllKeyboardEvents: true,
+      keydown: (event) => {
+        if (event.repeat) {
+          return this.suppressEvent;
+        }
+        let index = null;
+        if (/^[1-9]$/.test(event.key)) {
+          index = parseInt(event.key) - 1;
+        } else if (event.key === "Enter") {
+          index = 0;
+        }
+        if (index != null && index < inputs.length) {
+          this.exit();
+          SmartInputFocus.focus(inputs[index]);
+        }
+        return this.suppressEvent;
+      },
+    });
+
+    const container = DomUtils.createElement("div");
+    container.id = "vimiumInputMarkerContainer";
+    container.className = "vimium-reset";
+    inputs.forEach((input, i) => {
+      const rect = input.getBoundingClientRect();
+      const marker = DomUtils.createElement("div");
+      marker.className = "vimium-reset internal-vimium-hint-marker vimiumHintMarker";
+      marker.style.left = rect.left + globalThis.scrollX + "px";
+      marker.style.top = rect.top + globalThis.scrollY + "px";
+      marker.textContent = String(i + 1);
+      container.appendChild(marker);
+    });
+    this.container = container;
+    document.documentElement.appendChild(container);
+  }
+
+  exit() {
+    super.exit();
+    DomUtils.removeElement(this.container);
   }
 }
 
