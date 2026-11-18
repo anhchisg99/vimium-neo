@@ -448,6 +448,8 @@ const defaultKeyMappings = {
   "F": "LinkHints.activateModeToOpenInNewTab",
   "<a-f>": "LinkHints.activateModeWithQueue",
   "yf": "LinkHints.activateModeToCopyLinkUrl",
+  // Cmd+Shift+I on macOS. Vimium represents Shift+<letter> as an uppercase letter.
+  "<m-I>": "LinkHints.activateModeToDownloadImage",
 
   // Using find
   "/": "enterFindMode",

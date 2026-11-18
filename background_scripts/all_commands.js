@@ -224,6 +224,12 @@ const list = [
   },
 
   {
+    name: "LinkHints.activateModeToDownloadImage",
+    desc: "Show hints over images; type a hint to download that image",
+    group: "navigation",
+  },
+
+  {
     name: "LinkHints.activateModeToOpenIncognito",
     desc: "Open a link in incognito window",
     group: "navigation",

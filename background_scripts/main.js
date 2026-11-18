@@ -623,6 +623,9 @@ const sendRequestHandlers = {
   async openUrlInNewWindow(request) {
     await TabOperations.openUrlInNewWindow(request);
   },
+  async downloadImage(request) {
+    await chrome.downloads.download({ url: request.url });
+  },
   async openUrlInIncognito(request) {
     await chrome.windows.create({
       incognito: true,

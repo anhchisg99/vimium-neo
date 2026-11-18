@@ -29,6 +29,8 @@
     "history",
     "storage",
     "sessions",
+    // Used by the download-image link hints mode to download an image.
+    "downloads",
     // Notifications are used to show a message when Vimium's major version has been upgraded.
     "notifications",
     // We're using the scripting permission to 1) inject our content scripts and CSS into existing

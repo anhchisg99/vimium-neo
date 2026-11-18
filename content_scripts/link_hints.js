@@ -172,6 +172,31 @@ const DOWNLOAD_LINK_URL = {
   indicator: "Download link URL",
   clickModifiers: { altKey: true, ctrlKey: false, metaKey: false },
 };
+// Shows hints over images only. Typing a hint downloads that image.
+const DOWNLOAD_IMAGE = {
+  name: "download-image",
+  indicator: "Download image",
+  imagesOnly: true,
+  linkActivator(img) {
+    const url = img.currentSrc || img.src;
+    if (!url) {
+      HUD.show("No image to download.", 2000);
+      return;
+    }
+    if (url.startsWith("data:") || url.startsWith("blob:")) {
+      // These can't be fetched by the background page reliably, so download them from the page.
+      const a = DomUtils.createElement("a");
+      a.href = url;
+      a.download = "";
+      document.documentElement.appendChild(a);
+      a.click();
+      a.remove();
+    } else {
+      chrome.runtime.sendMessage({ handler: "downloadImage", url });
+    }
+    HUD.show("Downloading image...", 2000);
+  },
+};
 const COPY_LINK_TEXT = {
   name: "copy-link-text",
   indicator: "Copy link text",
@@ -214,6 +239,7 @@ const availableModes = [
   COPY_LINK_TEXT,
   HOVER_LINK,
   FOCUS_LINK,
+  DOWNLOAD_IMAGE,
 ];
 
 const HintCoordinator = {
@@ -292,7 +318,9 @@ const HintCoordinator = {
     if (requestedByHelpDialog && !globalThis.isVimiumHelpDialog) {
       this.localHints = [];
     } else {
-      this.localHints = LocalHints.getLocalHints(requireHref);
+      this.localHints = availableModes[modeIndex].imagesOnly
+        ? LocalHints.getLocalImageHints()
+        : LocalHints.getLocalHints(requireHref);
     }
     this.localHintDescriptors = this.localHints.map(({ linkText }, localIndex) => (
       new HintDescriptor({
@@ -422,6 +450,9 @@ const LinkHints = {
   },
   activateModeToDownloadLink(count) {
     this.activateMode(count, { mode: DOWNLOAD_LINK_URL });
+  },
+  activateModeToDownloadImage(count) {
+    this.activateMode(count, { mode: DOWNLOAD_IMAGE });
   },
 };
 
@@ -1624,6 +1655,43 @@ const LocalHints = {
       }
     }
     return nonOverlappingHints;
+  },
+
+  // Returns LocalHints for the visible <img> elements in the viewport (including those in open
+  // shadow roots). Used by the download-image mode.
+  getLocalImageHints() {
+    if (!document.documentElement) {
+      return [];
+    }
+    const hints = [];
+    const visit = (root) => {
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) {
+          visit(element.shadowRoot);
+        }
+        if (element.localName !== "img" || !(element.currentSrc || element.src)) {
+          continue;
+        }
+        const rect = DomUtils.getVisibleClientRect(element, false);
+        if (rect == null || rect.width < 16 || rect.height < 16) {
+          continue;
+        }
+        hints.push(new LocalHint({ element, rect, reason: null }));
+      }
+    };
+    visit(document.documentElement);
+    const { top, left } = DomUtils.getViewportTopLeft();
+    for (const hint of hints) {
+      hint.rect.top += top;
+      hint.rect.left += left;
+    }
+    if (Settings.get("filterLinkHints")) {
+      for (const hint of hints) {
+        hint.linkText = (hint.element.alt || hint.element.title || "").trim();
+        hint.showLinkText = false;
+      }
+    }
+    return hints;
   },
 
   generateLinkText(hint) {
