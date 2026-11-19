@@ -376,6 +376,9 @@ const NormalModeCommands = {
   //    the last click (e.g. a Facebook chat box), then a search input.
   //  - The input is blurred again after the user submits it with <enter>.
   focusInputSmart() {
+    if (globalThis.GoogleTranslate?.handleEnter()) {
+      return;
+    }
     const active = document.activeElement;
     // <enter> is now bound in normal mode, so keep it working on focused links and buttons.
     if (active && active !== document.body && !DomUtils.isEditable(active)) {
