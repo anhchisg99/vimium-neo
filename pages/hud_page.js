@@ -13,6 +13,11 @@ let findMode = null;
 // determined empirically. See https://github.com/philc/vimium/pull/3277#discussion_r283080348
 const TIME_TO_WAIT_FOR_IPC_MESSAGES = 17;
 
+// Replace every \u00A0 (&nbsp;) with a normal space. See #2217.
+function normalizeSpaces(text) {
+  return text.replace(/\u00A0/g, " ");
+}
+
 // Set the input element's text, and move the cursor to the end.
 function setTextInInputElement(inputEl, text) {
   inputEl.textContent = text;
@@ -88,6 +93,24 @@ function ensureClipboardIsAvailable() {
   return true;
 }
 
+// Fallback for when navigator.clipboard.writeText is refused. Returns true on success.
+function copyUsingLegacyCommand(text) {
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let success = false;
+  try {
+    success = document.execCommand("copy");
+  } catch (_error) {
+    // Ignore; we report failure below.
+  }
+  textarea.remove();
+  return success;
+}
+
 function setMessageName(el, messageName) {
   if (messageName) {
     el.dataset.messageName = messageName;
@@ -146,8 +169,8 @@ export const handlers = {
         if (Utils.isFirefox() && event.isComposing) {
           return;
         }
-        // Replace \u00A0 (&nbsp;) with a normal space.
-        findMode.rawQuery = inputEl.textContent.replace("\u00A0", " ");
+        // The contenteditable turns typed spaces into \u00A0; use normal spaces in the query.
+        findMode.rawQuery = normalizeSpaces(inputEl.textContent);
         UIComponentMessenger.postMessage({ name: "search", query: findMode.rawQuery });
       },
     );
@@ -199,15 +222,24 @@ export const handlers = {
       // the error "DOMException: Document is not focused." is thrown.
       globalThis.focus();
 
-      // Replace nbsp; characters with space. See #2217.
-      const value = message.data.replace(/\xa0/g, " ");
-      await navigator.clipboard.writeText(value);
-
-      if (focusedElement != null) {
-        focusedElement.focus();
+      const value = normalizeSpaces(message.data);
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch (error) {
+        // The async clipboard API can be refused (e.g. the document isn't focused). Rather than
+        // silently leaving the old text on the clipboard, fall back to the legacy copy command.
+        console.error("Vimium: navigator.clipboard.writeText failed:", error);
+        if (!copyUsingLegacyCommand(value)) {
+          UIComponentMessenger.postMessage({ name: "showClipboardUnavailableMessage" });
+        }
+      } finally {
+        // Always hand the focus back, even if the copy failed.
+        if (focusedElement != null) {
+          focusedElement.focus();
+        }
+        globalThis.parent.focus();
+        UIComponentMessenger.postMessage({ name: "unfocusIfFocused" });
       }
-      globalThis.parent.focus();
-      UIComponentMessenger.postMessage({ name: "unfocusIfFocused" });
     });
   },
 
@@ -217,19 +249,22 @@ export const handlers = {
     }
     Utils.setTimeout(TIME_TO_WAIT_FOR_IPC_MESSAGES, async function () {
       const focusedElement = document.activeElement;
-      // In Chrome, if we do not focus the current window before invoking navigator.clipboard APIs,
-      // the error "DOMException: Document is not focused." is thrown.
       globalThis.focus();
 
-      let value = await navigator.clipboard.readText();
-      // Replace nbsp; characters with space. See #2217.
-      value = value.replace(/\xa0/g, " ");
-
-      if (focusedElement != null) {
-        focusedElement.focus();
+      // null tells the caller that there's nothing to paste. We must always send a response, or the
+      // HUD frame (which was made visible to read the clipboard) would never be hidden again.
+      let value = null;
+      try {
+        value = normalizeSpaces(await navigator.clipboard.readText());
+      } catch (error) {
+        console.error("Vimium: navigator.clipboard.readText failed:", error);
+      } finally {
+        if (focusedElement != null) {
+          focusedElement.focus();
+        }
+        globalThis.parent.focus();
+        UIComponentMessenger.postMessage({ name: "pasteResponse", data: value });
       }
-      globalThis.parent.focus();
-      UIComponentMessenger.postMessage({ name: "pasteResponse", data: value });
     });
   },
 };

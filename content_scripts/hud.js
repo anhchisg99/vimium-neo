@@ -196,7 +196,10 @@ const HUD = {
     // Hide the HUD frame again.
     this.hudUI.setIframeVisible(false);
     this.unfocusIfFocused();
-    this.pasteListener(data);
+    // data is null when the clipboard couldn't be read.
+    if (data != null) {
+      this.pasteListener(data);
+    }
   },
 
   unfocusIfFocused() {
