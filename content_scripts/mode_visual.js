@@ -270,9 +270,6 @@ class VisualMode extends KeyHandlerMode {
     Object.assign(keyMapping, {
       "B": keyMapping.b,
       "W": keyMapping.w,
-      // The system copy shortcut (Cmd+C on macOS, Ctrl+C elsewhere) yanks, the same as "y".
-      "<m-c>": keyMapping.y,
-      "<c-c>": keyMapping.y,
       "<c-e>": {
         command(count) {
           return Scroller.scrollBy("y", count * Settings.get("scrollStepSize"), 1, false);
@@ -321,6 +318,27 @@ class VisualMode extends KeyHandlerMode {
           return document.activeElement.blur();
         }
       }
+    });
+
+    // The system copy shortcut (Cmd+C on macOS, Ctrl+C elsewhere) yanks like "y": it exits visual
+    // mode and shows the yank message. We let the browser perform the copy itself, rather than
+    // writing to the clipboard asynchronously from the HUD frame (which can fail), so the clipboard
+    // always gets the selected text. The selection is collapsed only after the copy has happened.
+    this.push({
+      _name: `${this.id}/system-copy`,
+      keydown: (event) => {
+        const isCopyKey = (KeyboardUtils.platform === "Mac" ? event.metaKey : event.ctrlKey) &&
+          !event.altKey && !event.shiftKey && event.key.toLowerCase() === "c";
+        if (!isCopyKey || this.selection.toString().length === 0) {
+          return this.continueBubbling;
+        }
+        setTimeout(() => {
+          if (this.modeIsActive) {
+            this.yank({ skipClipboard: true });
+          }
+        }, 50);
+        return this.passEventToPage;
+      },
     });
 
     this.push({
@@ -428,7 +446,9 @@ class VisualMode extends KeyHandlerMode {
     }
     this.yankedText = this.selection.toString();
     this.exit();
-    HUD.copyToClipboard(this.yankedText);
+    if (!args.skipClipboard) {
+      HUD.copyToClipboard(this.yankedText);
+    }
 
     let message = this.yankedText.replace(/\s+/g, " ");
     if (15 < this.yankedText.length) {
