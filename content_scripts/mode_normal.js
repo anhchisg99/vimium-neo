@@ -1,4 +1,34 @@
+// Sites where another extension implements its own <enter> behavior (focusing the chat input). On
+// these sites Vimium doesn't handle <enter>, so the event reaches that extension. Vimium's key
+// listener is on window, which runs before listeners on document, so otherwise Vimium would swallow
+// the key first.
+function shouldLeaveEnterToPage() {
+  const host = globalThis.location?.hostname || "";
+  return host === "gemini.google.com" || host === "claude.ai" ||
+    host.endsWith(".claude.ai") || host === "chatgpt.com" || host.endsWith(".chatgpt.com") ||
+    host.endsWith("openai.com") || host.includes("deepseek");
+}
+
 class NormalMode extends KeyHandlerMode {
+  isPassKey(keyChar) {
+    if (keyChar === "<enter>" && shouldLeaveEnterToPage()) {
+      return true;
+    }
+    return super.isPassKey(keyChar);
+  }
+
+  onKeydown(event) {
+    // On those sites <enter> reaches the page, but it must not activate (click) a focused link or
+    // button. Cancelling the default action doesn't stop the other extension from seeing the key.
+    if (
+      shouldLeaveEnterToPage() && KeyboardUtils.getKeyCharString(event) === "<enter>" &&
+      !DomUtils.isEditable(document.activeElement)
+    ) {
+      event.preventDefault();
+    }
+    return super.onKeydown(event);
+  }
+
   init(options) {
     if (options == null) {
       options = {};
