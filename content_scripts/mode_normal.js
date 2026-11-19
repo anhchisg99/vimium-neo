@@ -379,19 +379,7 @@ const NormalModeCommands = {
     if (globalThis.GoogleTranslate?.handleEnter()) {
       return;
     }
-    const active = document.activeElement;
-    // <enter> is now bound in normal mode, so keep it working on focused links and buttons.
-    if (active && active !== document.body && !DomUtils.isEditable(active)) {
-      const role = (active.getAttribute("role") || "").toLowerCase();
-      if (
-        ["a", "button", "summary", "select"].includes(active.localName) ||
-        ["button", "link", "menuitem", "tab", "checkbox", "radio"].includes(role)
-      ) {
-        active.click();
-        return;
-      }
-    }
-
+    // <enter> is bound in normal mode, so it no longer activates (clicks) a focused link or button.
     const inputs = SmartInputFocus.visibleInputs();
     if (inputs.length === 0) {
       HUD.show("There are no inputs to focus.", 1000);
