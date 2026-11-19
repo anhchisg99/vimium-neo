@@ -270,6 +270,9 @@ class VisualMode extends KeyHandlerMode {
     Object.assign(keyMapping, {
       "B": keyMapping.b,
       "W": keyMapping.w,
+      // The system copy shortcut (Cmd+C on macOS, Ctrl+C elsewhere) yanks, the same as "y".
+      "<m-c>": keyMapping.y,
+      "<c-c>": keyMapping.y,
       "<c-e>": {
         command(count) {
           return Scroller.scrollBy("y", count * Settings.get("scrollStepSize"), 1, false);
