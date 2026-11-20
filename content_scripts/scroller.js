@@ -191,7 +191,7 @@ const collectScrollableCandidates = function (direction) {
       if (el.shadowRoot) visit(el.shadowRoot);
       if (el.scrollHeight == null || el[props.max] <= el[props.viewSize] + 1) continue;
       const style = globalThis.getComputedStyle(el);
-      if (!["auto", "scroll", "overlay"].includes(style.getPropertyValue(overflowProp))) continue;
+      if (!OVERFLOW_SCROLLABLE.has(style.getPropertyValue(overflowProp))) continue;
       if (!shouldScroll(el, direction)) continue;
       const rect = el.getBoundingClientRect();
       const width = Math.min(rect.right, globalThis.innerWidth) - Math.max(rect.left, 0);
@@ -204,6 +204,14 @@ const collectScrollableCandidates = function (direction) {
   return results;
 };
 
+// The full-DOM search below is expensive on large pages (it touches every element), so remember its
+// result briefly, including the "nothing found" result. Without this, every j/k press on a page
+// whose main scroller isn't the document re-walks the whole DOM.
+const BEST_ELEMENT_CACHE_MS = 1500;
+let bestElementCache = null;
+
+const OVERFLOW_SCROLLABLE = new Set(["auto", "scroll", "overlay"]);
+
 // Find the best element to scroll: the scrollable element under the center of the viewport if
 // there is one, otherwise the largest visible scrollable element.
 const findBestScrollableElement = function (direction) {
@@ -212,15 +220,26 @@ const findBestScrollableElement = function (direction) {
     const overflow = globalThis.getComputedStyle(scrollingElement).getPropertyValue("overflow-y");
     if (overflow !== "hidden") return scrollingElement;
   }
+
+  const now = performance.now();
+  const cache = bestElementCache;
+  if (cache && cache.direction === direction && now - cache.at < BEST_ELEMENT_CACHE_MS) {
+    if (cache.element == null) return null;
+    if (cache.element.isConnected && shouldScroll(cache.element, direction)) return cache.element;
+  }
+
   const candidates = collectScrollableCandidates(direction);
-  if (candidates.length == 0) return null;
-  const cx = globalThis.innerWidth / 2, cy = globalThis.innerHeight / 2;
-  const underCenter = candidates.filter(({ rect }) =>
-    rect.left <= cx && cx <= rect.right && rect.top <= cy && cy <= rect.bottom
-  );
-  const pool = underCenter.length > 0 ? underCenter : candidates;
-  pool.sort((a, b) => b.area - a.area);
-  return pool[0].element;
+  let best = null;
+  if (candidates.length > 0) {
+    const cx = globalThis.innerWidth / 2, cy = globalThis.innerHeight / 2;
+    const underCenter = candidates.filter(({ rect }) =>
+      rect.left <= cx && cx <= rect.right && rect.top <= cy && cy <= rect.bottom
+    );
+    const pool = underCenter.length > 0 ? underCenter : candidates;
+    best = pool.reduce((a, b) => b.area > a.area ? b : a).element;
+  }
+  bestElementCache = { direction, at: now, element: best };
+  return best;
 };
 
 // On single-page apps (e.g. chat sites), the element we previously chose to scroll can be removed
@@ -435,6 +454,7 @@ const Scroller = {
 
   reset() {
     activatedElement = null;
+    bestElementCache = null;
   },
 
   // scroll the active element in :direction by :amount * :factor.

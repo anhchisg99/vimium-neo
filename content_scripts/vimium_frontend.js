@@ -53,7 +53,7 @@ class GrabBackFocus extends Mode {
     const exitEventHandler = () => {
       return this.alwaysContinueBubbling(() => {
         this.exit();
-        chrome.runtime.sendMessage({
+        sendToBackground({
           handler: "sendMessageToFrames",
           message: { handler: "userIsInteractingWithThePage" },
         });
@@ -142,7 +142,7 @@ handlerStack.push({
         (target.tagName === "A") &&
         (target.origin === document.location.origin) &&
         // Clicking the link will change the url of this frame.
-        ((target.pathName !== document.location.pathName) ||
+        ((target.pathname !== document.location.pathname) ||
           (target.search !== document.location.search)) &&
         (["", "_self"].includes(target.target) ||
           ((target.target === "_parent") && (globalThis.parent === window)) ||
@@ -204,8 +204,27 @@ const checkEnabledAfterURLChange = forTrusted(function (_request) {
 // time a keystroke is pressed before we act on that keystroke. https://stackoverflow.com/a/64407849
 const extensionHasBeenUnloaded = () => chrome.runtime?.id == null;
 
+// Send a message to the background page without leaking an unhandled rejection. When this content
+// script has been orphaned, chrome.runtime.sendMessage throws "Extension context invalidated"; in
+// that case we unload this script instead of logging an uncaught error.
+async function sendToBackground(message) {
+  if (extensionHasBeenUnloaded()) {
+    onUnload();
+    return null;
+  }
+  try {
+    return await chrome.runtime.sendMessage(message);
+  } catch (error) {
+    if (extensionHasBeenUnloaded() || /context invalidated/i.test(error?.message ?? "")) {
+      onUnload();
+      return null;
+    }
+    throw error;
+  }
+}
+
 // Wrapper to install event listeners.  Syntactic sugar.
-function installListener(element, event, callback) {
+function installListener(element, event, callback, options = true) {
   element.addEventListener(
     event,
     forTrusted(function () {
@@ -220,7 +239,7 @@ function installListener(element, event, callback) {
         return true;
       }
     }),
-    true,
+    options,
   );
 }
 
@@ -233,7 +252,23 @@ const installListeners = Utils.makeIdempotent(function () {
   // the page can't set handlers to grab the keys before us.
   const events = ["keydown", "keypress", "keyup", "click", "focus", "blur", "mousedown", "scroll"];
   for (const type of events) {
-    installListener(globalThis, type, (event) => handlerStack.bubbleEvent(type, event));
+    if (type === "scroll") {
+      // Scroll events fire at a very high rate, can't be cancelled, and almost no mode listens for
+      // them. Only walk the handler stack when some handler actually wants the event.
+      installListener(
+        globalThis,
+        type,
+        (event) => {
+          if (handlerStack.hasHandlerFor(type)) {
+            handlerStack.bubbleEvent(type, event);
+          }
+          return true;
+        },
+        { capture: true, passive: true },
+      );
+    } else {
+      installListener(globalThis, type, (event) => handlerStack.bubbleEvent(type, event));
+    }
   }
   installListener(
     document,
@@ -260,7 +295,7 @@ globalThis.addEventListener("hashchange", checkEnabledAfterURLChange, true);
 
 async function initializeOnDomReady() {
   // Tell the background page we're in the domReady state.
-  await chrome.runtime.sendMessage({ handler: "domReady" });
+  await sendToBackground({ handler: "domReady" });
 
   const isVimiumNewTabPage = document.location.href == Settings.vimiumNewTabPageUrl;
   if (!isVimiumNewTabPage) {
@@ -340,7 +375,7 @@ function focusThisFrame(request) {
     globalThis.focus();
     // On Firefox, window.focus doesn't always draw focus back from a child frame (bug 554039). We
     // blur the active element if it is an iframe, which gives the window back focus as intended.
-    if (document.activeElement.tagName.toLowerCase() === "iframe") {
+    if (document.activeElement?.tagName.toLowerCase() === "iframe") {
       document.activeElement.blur();
     }
     if (request.highlight) {
@@ -441,11 +476,15 @@ async function initializePreDomReady() {
 // Check if Vimium should be enabled or not based on the top frame's URL.
 async function checkIfEnabledForUrl() {
   const promises = [];
-  promises.push(chrome.runtime.sendMessage({ handler: "initializeFrame" }));
+  promises.push(sendToBackground({ handler: "initializeFrame" }));
   if (!Settings.isLoaded()) {
     promises.push(Settings.onLoaded());
   }
   const [response] = await Promise.all(promises);
+  // The content script was orphaned while we waited for the background page.
+  if (response == null) {
+    return;
+  }
 
   isEnabledForUrl = response.isEnabledForUrl;
 
