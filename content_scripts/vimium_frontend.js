@@ -550,11 +550,36 @@ const HelpDialog = {
   },
 };
 
+// Pre-run link detection while the browser is idle after the page loads, so that the first press of
+// "f" is as fast as later presses. See LocalHints.warmUp.
+async function warmUpLinkHints() {
+  await DomUtils.documentComplete();
+  const run = () => {
+    if (isEnabledForUrl && !extensionHasBeenUnloaded() && !globalThis.vimiumDomTestsAreRunning) {
+      LocalHints.warmUp();
+    }
+  };
+  const runWhenIdle = () => {
+    if (globalThis.requestIdleCallback) {
+      globalThis.requestIdleCallback(run, { timeout: 2000 });
+    } else {
+      Utils.setTimeout(200, run);
+    }
+  };
+  if (document.visibilityState === "visible") {
+    runWhenIdle();
+  } else {
+    // Don't spend CPU on tabs the user can't see; warm up when the tab is first shown.
+    document.addEventListener("visibilitychange", runWhenIdle, { once: true });
+  }
+}
+
 const testEnv = globalThis.window == null;
 if (!testEnv) {
   initWindowIsFocused();
   initializePreDomReady();
   DomUtils.documentReady().then(initializeOnDomReady);
+  warmUpLinkHints();
 }
 
 Object.assign(globalThis, {

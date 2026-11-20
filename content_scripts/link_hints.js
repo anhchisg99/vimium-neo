@@ -33,9 +33,14 @@ const siteSpecificClickables = {
 };
 
 // Returns the site-specific rule which applies to `element`, or null.
+// The rule depends only on the page's host, so look it up once per scan (see getLocalHints) rather
+// than for each of the thousands of elements that link hints inspects.
+let hostSiteRule;
 function siteSpecificRule(element) {
-  const rule = siteSpecificClickables[globalThis.location.host];
-  return rule != null && element.matches(rule.selector) ? rule : null;
+  if (hostSiteRule === undefined) {
+    hostSiteRule = siteSpecificClickables[globalThis.location.host] ?? null;
+  }
+  return hostSiteRule != null && element.matches(hostSiteRule.selector) ? hostSiteRule : null;
 }
 
 // Returns the descendant of `element` at its center, or `element` if there's none.
@@ -48,6 +53,7 @@ function descendantAtCenter(element) {
 }
 
 function simulateClickForSite(element, modifiers) {
+  hostSiteRule = undefined;
   switch (siteSpecificRule(element)?.activation) {
     case "doubleClick":
       return DomUtils.simulateDoubleClick(element, modifiers);
@@ -272,6 +278,31 @@ const HintCoordinator = {
   },
 
   prepareToActivateMode(mode, onExit) {
+    const modeIndex = availableModes.indexOf(mode);
+    const protocol = globalThis.location.protocol;
+    // chrome-extension, moz-extension (Firefox), extension (Edge).
+    const isExtensionPage = protocol.endsWith("extension:");
+
+    // The background page exists to gather hints from every frame in the tab and hand each frame
+    // everyone else's hints. When the top frame has no child frames there is nobody to coordinate
+    // with, so skip the round trips through the background page and collect and show the hints
+    // right here, synchronously. Since this completes before the browser can deliver another key
+    // event, there's also no need to block keystrokes or show "Collecting hints...".
+    const isOnlyFrame = globalThis.top === globalThis && globalThis.length === 0 &&
+      globalThis.frameId != null && !isExtensionPage && !globalThis.isVimiumHelpDialog;
+    if (isOnlyFrame) {
+      this.cacheAllKeydownEvents = null;
+      this.onExit = [onExit];
+      this.getHintDescriptors({ modeIndex, requestedByHelpDialog: false }, null);
+      this.activateMode({
+        frameId: globalThis.frameId,
+        frameIdToHintDescriptors: {},
+        modeIndex,
+        originatingFrameId: globalThis.frameId,
+      });
+      return;
+    }
+
     // We need to communicate with the background page (and other frames) to initiate link-hints
     // mode. To prevent other Vimium commands from being triggered before link-hints mode is
     // launched, we install a temporary mode to block (and cache) keyboard events.
@@ -292,12 +323,9 @@ const HintCoordinator = {
       }
     });
     this.onExit = [onExit];
-    const protocol = globalThis.location.protocol;
-    // chrome-extension, moz-extension (Firefox), extension (Edge).
-    const isExtensionPage = protocol.endsWith("extension:");
     chrome.runtime.sendMessage({
       handler: "prepareToActivateLinkHintsMode",
-      modeIndex: availableModes.indexOf(mode),
+      modeIndex,
       isExtensionPage,
       requestedByHelpDialog: globalThis.isVimiumHelpDialog,
     });
@@ -1248,6 +1276,38 @@ const spanWrap = (hintString) => {
   return innerHTML.join("");
 };
 
+// Hoisted so they aren't re-allocated for every element that link hints inspects.
+const CLICKABLE_ROLES = new Set([
+  "button",
+  "tab",
+  "link",
+  "checkbox",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "radio",
+  "textbox",
+]);
+const CONTENT_EDITABLE_VALUES = new Set(["", "contenteditable", "true"]);
+// Tags which can be clickable (or scrollable) even if they have no attributes at all. Any other
+// element without attributes can't be clickable, so we skip it without further checks.
+const TAGS_CLICKABLE_WITHOUT_ATTRIBUTES = new Set([
+  "a",
+  "body",
+  "button",
+  "details",
+  "div",
+  "embed",
+  "input",
+  "label",
+  "object",
+  "ol",
+  "select",
+  "textarea",
+  "ul",
+]);
+const NO_HINTS = Object.freeze([]);
+
 const LocalHints = {
   // Returns an array of LocalHints if the element is visible and clickable, and computes the rect
   // which bounds this element in the viewport. We return an array because there may be more than
@@ -1256,11 +1316,18 @@ const LocalHints = {
   getLocalHintsForElement(element) {
     // Get the tag name. However, `element.tagName` can be an element (not a string, see #2035), so
     // we guard against that.
-    const tagName = element.tagName.toLowerCase?.() || "";
+    const tagNameProperty = element.tagName;
+    const tagName = typeof tagNameProperty === "string" ? tagNameProperty.toLowerCase() : "";
+
+    // Most elements on a page (plain <p>, <span>, <li>...) carry no attributes that make them
+    // clickable. Rule them out up front.
+    if (!element.hasAttributes() && !TAGS_CLICKABLE_WITHOUT_ATTRIBUTES.has(tagName)) {
+      return NO_HINTS;
+    }
+
     let isClickable = false;
     let onlyHasTabIndex = false;
     let possibleFalsePositive = false;
-    const hints = [];
     const imageMapAreas = [];
     let reason = null;
 
@@ -1286,7 +1353,7 @@ const LocalHints = {
     // Note that we're showing hints for elements with aria-hidden=true. See #3501 for discussion.
     const ariaDisabled = element.getAttribute("aria-disabled");
     if (ariaDisabled && ["", "true"].includes(ariaDisabled.toLowerCase())) {
-      return []; // This element should never have a link hint.
+      return NO_HINTS; // This element should never have a link hint.
     }
 
     // Check for AngularJS listeners on the element.
@@ -1322,25 +1389,11 @@ const LocalHints = {
       isClickable = true;
     } else {
       const role = element.getAttribute("role");
-      const clickableRoles = [
-        "button",
-        "tab",
-        "link",
-        "checkbox",
-        "menuitem",
-        "menuitemcheckbox",
-        "menuitemradio",
-        "radio",
-        "textbox",
-      ];
-      if (role != null && clickableRoles.includes(role.toLowerCase())) {
+      if (role != null && CLICKABLE_ROLES.has(role.toLowerCase())) {
         isClickable = true;
       } else {
         const contentEditable = element.getAttribute("contentEditable");
-        if (
-          contentEditable != null &&
-          ["", "contenteditable", "true"].includes(contentEditable.toLowerCase())
-        ) {
+        if (contentEditable != null && CONTENT_EDITABLE_VALUES.has(contentEditable.toLowerCase())) {
           isClickable = true;
         }
       }
@@ -1455,6 +1508,7 @@ const LocalHints = {
     }
 
     if (isClickable) {
+      const hints = [];
       // An image map has multiple clickable areas, and so can represent multiple LocalHints.
       if (imageMapAreas.length > 0) {
         const mapHints = imageMapAreas.map((areaAndRect) => {
@@ -1482,9 +1536,10 @@ const LocalHints = {
           hints.push(hint);
         }
       }
+      return hints;
     }
 
-    return hints;
+    return NO_HINTS;
   },
 
   //
@@ -1531,35 +1586,33 @@ const LocalHints = {
       return [];
     }
 
-    // Find all elements, recursing into shadow DOM if present.
-    const getAllElements = (root, elements) => {
-      if (elements == null) {
-        elements = [];
-      }
-      for (const element of Array.from(root.querySelectorAll("*"))) {
-        elements.push(element);
-        if (element.shadowRoot) {
-          getAllElements(element.shadowRoot, elements);
-        }
-      }
-      return elements;
-    };
+    // Look up this host's site-specific rule once for the whole scan; see siteSpecificRule.
+    hostSiteRule = undefined;
 
-    const elements = getAllElements(document.documentElement);
-    let localHints = [];
-
-    // The order of elements here is important; they should appear in the order they are in the DOM,
+    // Visit every element in DOM order, recursing into shadow DOM if present.
+    // The order here is important; elements should be visited in the order they are in the DOM,
     // so that we can work out which element is on top when multiple elements overlap. Detecting
     // elements in this loop is the sensible, efficient way to ensure this happens.
     // NOTE(mrmr1993): Our previous method (combined XPath and DOM traversal for jsaction) couldn't
     // provide this, so it's necessary to check whether elements are clickable in order, as we do
     // below.
-    for (const element of Array.from(elements)) {
-      if (!requireHref || !!element.href) {
-        const hints = this.getLocalHintsForElement(element);
-        localHints.push(...hints);
+    // The element list is walked directly (rather than first copied into an array) because a page
+    // can have tens of thousands of elements.
+    let localHints = [];
+    const visit = (root) => {
+      for (const element of root.querySelectorAll("*")) {
+        if (!requireHref || !!element.href) {
+          const hints = this.getLocalHintsForElement(element);
+          for (let i = 0; i < hints.length; i++) {
+            localHints.push(hints[i]);
+          }
+        }
+        if (element.shadowRoot) {
+          visit(element.shadowRoot);
+        }
       }
-    }
+    };
+    visit(document.documentElement);
 
     // Traverse the DOM from descendants to ancestors, so later elements show above earlier ones.
     localHints = localHints.reverse();
@@ -1655,6 +1708,31 @@ const LocalHints = {
       }
     }
     return nonOverlappingHints;
+  },
+
+  // The first time link hints runs on a page, it executes in V8's unoptimized tiers, and it forces
+  // the browser to bring layout up to date. That makes the first press of "f" noticeably slower
+  // than later presses. This runs the same detection code on a bounded number of elements, without
+  // creating any UI, so that cost is paid while the browser is idle instead of when the user
+  // presses a key. The work is capped so that it stays cheap on pages of any size.
+  warmUp(maxElements = 3000) {
+    if (!document.documentElement || DomUtils.windowIsTooSmall()) {
+      return;
+    }
+    let visited = 0;
+    let probed = 0;
+    for (const element of document.documentElement.querySelectorAll("*")) {
+      if (++visited > maxElements) {
+        break;
+      }
+      const hints = this.getLocalHintsForElement(element);
+      // Also exercise the overlap test, which every visible candidate goes through.
+      if (hints.length > 0 && probed < 25) {
+        probed++;
+        const rect = hints[0].rect;
+        this.getElementFromPoint(rect.left + (rect.width * 0.5), rect.top + (rect.height * 0.5));
+      }
+    }
   },
 
   // Returns LocalHints for the visible <img> elements in the viewport (including those in open
