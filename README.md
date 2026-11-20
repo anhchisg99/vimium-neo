@@ -208,6 +208,9 @@ command mới đều có trong help dialog (`?`).
 | `Cmd+Shift+I` (`<m-I>`) | `LinkHints.activateModeToDownloadImage` | Hiện hint trên ảnh, gõ hint để tải ảnh |
 
 **Enter: `focusInputSmart`**
+- Chỉ xét **input search** và **input lớn** (textarea hoặc ô contenteditable rộng từ 200px, cao từ
+  32px, ví dụ ô bình luận của bài đăng đang mở). Các input nhỏ lẻ khác bị bỏ qua; muốn focus chúng
+  thì dùng `focusInputByNumber`. Không có input nào phù hợp thì hiện thông báo.
 - Một input duy nhất thì focus luôn. Nhiều input thì hiện số cạnh từng input (tối đa 9), gõ số để
   chọn, Enter chọn số 1.
 - Thứ tự ưu tiên: input trong dialog đang mở (ví dụ bài đăng Facebook), rồi input gần điểm click

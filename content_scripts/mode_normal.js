@@ -399,12 +399,6 @@ const NormalModeCommands = {
     return new FocusSelector(hints, visibleInputs, selectedInputIndex);
   },
 
-  // Smart input focus, bound to <enter> by default.
-  //  - A single candidate input is focused straight away. With several, numbered hints (1, 2, 3...)
-  //    are shown; type a number to focus that input. <enter> picks #1.
-  //  - Candidates are narrowed to an open dialog (e.g. a Facebook post), then the input nearest to
-  //    the last click (e.g. a Facebook chat box), then a search input.
-  //  - The input is blurred again after the user submits it with <enter>.
   // Shows a number (1, 2, 3, ...) next to every visible input on the page; type a number to focus
   // that input. Bound to <a-I> (Shift+Option+I on macOS) by default. Does nothing on
   // translate.google.com.
@@ -422,14 +416,23 @@ const NormalModeCommands = {
     return new SmartInputSelector(inputs, { blurOnEnter: false });
   },
 
+  // Smart input focus, bound to <enter> by default.
+  //  - Only search inputs and large inputs (e.g. a comment box) are candidates.
+  //  - A single candidate input is focused straight away. With several, numbered hints (1, 2, 3...)
+  //    are shown; type a number to focus that input. <enter> picks #1.
+  //  - Candidates are narrowed to an open dialog (e.g. a Facebook post), then the input nearest to
+  //    the last click (e.g. a Facebook chat box), then a search input.
+  //  - The input is blurred again after the user submits it with <enter>.
   focusInputSmart() {
     if (globalThis.GoogleTranslate?.handleEnter()) {
       return;
     }
     // <enter> is bound in normal mode, so it no longer activates (clicks) a focused link or button.
-    const inputs = SmartInputFocus.visibleInputs();
+    // Only search inputs and large inputs (e.g. the comment box of an open post) are considered,
+    // not the many small inputs on a page. Use focusInputByNumber to reach any input.
+    const inputs = SmartInputFocus.visibleInputs().filter((el) => SmartInputFocus.isEligible(el));
     if (inputs.length === 0) {
-      HUD.show("There are no inputs to focus.", 1000);
+      HUD.show("No search or large input to focus.", 1000);
       return;
     }
     const { chosen, candidates } = SmartInputFocus.choose(inputs);
@@ -638,6 +641,22 @@ const SmartInputFocus = {
       element.getAttribute("aria-label"),
     ].join(" ").toLowerCase();
     return /search|tìm kiếm|tim kiem|\bq\b/.test(text);
+  },
+
+  // A large multi-line input, such as a comment box, as opposed to a small single-line field.
+  isLarge(element) {
+    const isMultiline = element.localName === "textarea" ||
+      (element.isContentEditable && element.localName !== "input");
+    if (!isMultiline) {
+      return false;
+    }
+    const rect = element.getBoundingClientRect();
+    return rect.width >= 200 && rect.height >= 32;
+  },
+
+  // Inputs that the Enter key (focusInputSmart) may focus: search inputs and large inputs.
+  isEligible(element) {
+    return this.isSearch(element) || this.isLarge(element);
   },
 
   distanceToClick(element, click) {
