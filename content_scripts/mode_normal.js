@@ -418,7 +418,8 @@ const NormalModeCommands = {
       HUD.show("There are no inputs to focus.", 1000);
       return;
     }
-    return new SmartInputSelector(inputs);
+    // Unlike focusInputSmart, <enter> doesn't unfocus the input afterwards.
+    return new SmartInputSelector(inputs, { blurOnEnter: false });
   },
 
   focusInputSmart() {
@@ -687,13 +688,17 @@ const SmartInputFocus = {
   },
 
   // Focus `element`, and blur it again once the user submits it with <enter>.
-  focus(element) {
+  // If blurOnEnter is false, the input stays focused after the user presses <enter>.
+  focus(element, { blurOnEnter = true } = {}) {
     DomUtils.simulateSelect(element);
     new InsertMode({
       singleton: "post-find-mode/focus-input",
       targetElement: element,
       indicator: false,
     });
+    if (!blurOnEnter) {
+      return;
+    }
     const onKeyDown = (event) => {
       if (
         event.key !== "Enter" || event.shiftKey || event.isComposing ||
@@ -726,7 +731,7 @@ globalThis.addEventListener("mousedown", (event) => {
 
 // Shows a number next to each candidate input; typing a number focuses that input.
 class SmartInputSelector extends Mode {
-  constructor(inputs) {
+  constructor(inputs, focusOptions = {}) {
     super();
     super.init({
       name: "smart-input-selector",
@@ -741,7 +746,7 @@ class SmartInputSelector extends Mode {
         const select = (index) => {
           clearTimeout(this.timerId);
           this.exit();
-          SmartInputFocus.focus(inputs[index]);
+          SmartInputFocus.focus(inputs[index], focusOptions);
         };
         if (/^[0-9]$/.test(event.key)) {
           // Numbers can have several digits when there are more than 9 inputs. Select as soon as

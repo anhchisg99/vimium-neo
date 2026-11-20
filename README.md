@@ -224,6 +224,9 @@ command mới đều có trong help dialog (`?`).
 - Luôn hiện số cho mọi input đang nhìn thấy, kể cả khi chỉ có một.
 - Nhiều hơn 9 input thì gõ được số nhiều chữ số (ví dụ `12`): chọn ngay khi số không thể là phần đầu
   của số lớn hơn, nếu không thì chờ 700ms hoặc nhấn Enter. Backspace xóa chữ số vừa gõ.
+- Sau khi chọn, input **không** tự bỏ focus khi bạn nhấn Enter (khác với `focusInputSmart`).
+- Dùng được cả khi đang focus một input: nhấn lại phím tắt để hiện số và chuyển sang input khác.
+  Chỉ áp dụng cho phím có phím bổ trợ (Alt, Ctrl, Cmd), để phím chữ thường vẫn gõ vào input.
 - **Tắt trên `translate.google.com`** (không làm gì).
 
 **Tải ảnh: Cmd+Shift+I**

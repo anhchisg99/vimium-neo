@@ -30,6 +30,18 @@ class InsertMode extends Mode {
       this.passNextKeyKeys = changes.passNextKeyKeys.newValue;
     });
 
+    // Keys mapped to focusInputByNumber. They work in insert mode too, so that the user can switch
+    // to another input while one is focused.
+    this.focusInputByNumberKeys = [];
+    chrome.storage.session.get("focusInputByNumberKeys").then((value) => {
+      this.focusInputByNumberKeys = value.focusInputByNumberKeys || [];
+    });
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName == "session" && changes.focusInputByNumberKeys != null) {
+        this.focusInputByNumberKeys = changes.focusInputByNumberKeys.newValue || [];
+      }
+    });
+
     const handleKeyEvent = (event) => {
       if (!this.isActive(event)) {
         return this.continueBubbling;
@@ -46,6 +58,11 @@ class InsertMode extends Mode {
       const keyString = KeyboardUtils.getKeyCharString(event);
       if (this.passNextKeyKeys.includes(keyString)) {
         new PassNextKeyMode();
+      } else if (this.focusInputByNumberKeys.includes(keyString)) {
+        // Run on keydown only; the matching keypress is just suppressed.
+        if (event.type === "keydown" && !event.repeat) {
+          NormalModeCommands.focusInputByNumber();
+        }
       } else if ((event.type === "keydown") && KeyboardUtils.isEscape(event)) {
         if (DomUtils.isFocusable(activeElement)) {
           activeElement.blur();

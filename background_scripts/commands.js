@@ -336,6 +336,13 @@ const Commands = {
       .filter(([key, v]) => v.command == "passNextKey" && key.length > 1)
       .map(([key]) => key);
     await chrome.storage.session.set({ passNextKeyKeys: passNextKeys });
+
+    // Likewise for focusInputByNumber, so that its shortcut also works while an input is focused
+    // (insert mode). Single-key mappings are excluded for the same reason as above.
+    const focusInputByNumberKeys = Object.entries(this.keyToRegistryEntry)
+      .filter(([key, v]) => v.command == "focusInputByNumber" && key.length > 1)
+      .map(([key]) => key);
+    await chrome.storage.session.set({ focusInputByNumberKeys });
   },
 
   // This generates and installs a nested key-to-command mapping structure. There is an example in
