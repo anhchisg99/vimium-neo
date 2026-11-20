@@ -451,6 +451,9 @@ const defaultKeyMappings = {
   // Focus the only input on the page, or show numbers to pick one. Remap or remove this in the
   // custom key mappings on the options page, e.g. `unmap <enter>` or `map gI focusInputSmart`.
   "<enter>": "focusInputSmart",
+  // Number every input on the page. Shift+Option+I on macOS: Vimium writes Shift+<letter> as an
+  // uppercase letter. Change it in the custom key mappings, e.g. `map <a-I> focusInputByNumber`.
+  "<a-I>": "focusInputByNumber",
   // Cmd+Shift+I on macOS. Vimium represents Shift+<letter> as an uppercase letter.
   "<m-I>": "LinkHints.activateModeToDownloadImage",
 

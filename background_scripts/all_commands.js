@@ -186,6 +186,13 @@ const list = [
   },
 
   {
+    name: "focusInputByNumber",
+    desc: "Show a number next to every input on the page; type a number to focus that input",
+    group: "navigation",
+    noRepeat: true,
+  },
+
+  {
     name: "focusInputSmart",
     desc: "Focus an input: the only one, or pick by number (prefers dialogs, last click, search)",
     group: "navigation",

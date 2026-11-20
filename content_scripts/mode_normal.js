@@ -405,6 +405,22 @@ const NormalModeCommands = {
   //  - Candidates are narrowed to an open dialog (e.g. a Facebook post), then the input nearest to
   //    the last click (e.g. a Facebook chat box), then a search input.
   //  - The input is blurred again after the user submits it with <enter>.
+  // Shows a number (1, 2, 3, ...) next to every visible input on the page; type a number to focus
+  // that input. Bound to <a-I> (Shift+Option+I on macOS) by default. Does nothing on
+  // translate.google.com.
+  focusInputByNumber() {
+    // Disabled on Google Translate, which has its own rules for focusing its text box.
+    if (globalThis.location.hostname === "translate.google.com") {
+      return;
+    }
+    const inputs = SmartInputFocus.visibleInputs();
+    if (inputs.length === 0) {
+      HUD.show("There are no inputs to focus.", 1000);
+      return;
+    }
+    return new SmartInputSelector(inputs);
+  },
+
   focusInputSmart() {
     if (globalThis.GoogleTranslate?.handleEnter()) {
       return;
@@ -722,19 +738,42 @@ class SmartInputSelector extends Mode {
         if (event.repeat) {
           return this.suppressEvent;
         }
-        let index = null;
-        if (/^[1-9]$/.test(event.key)) {
-          index = parseInt(event.key) - 1;
-        } else if (event.key === "Enter") {
-          index = 0;
-        }
-        if (index != null && index < inputs.length) {
+        const select = (index) => {
+          clearTimeout(this.timerId);
           this.exit();
           SmartInputFocus.focus(inputs[index]);
+        };
+        if (/^[0-9]$/.test(event.key)) {
+          // Numbers can have several digits when there are more than 9 inputs. Select as soon as
+          // the typed number can't be the start of a larger one; otherwise wait for <enter> or a
+          // short pause.
+          clearTimeout(this.timerId);
+          const next = this.typed + event.key;
+          const n = parseInt(next);
+          if (n >= 1 && n <= inputs.length) {
+            this.typed = next;
+            if (n * 10 > inputs.length) {
+              select(n - 1);
+            } else {
+              this.timerId = setTimeout(() => select(n - 1), 700);
+            }
+          } else if (this.typed === "") {
+            // Not a valid first digit (e.g. 0, or beyond the last input); ignore it.
+          } else {
+            this.typed = "";
+          }
+        } else if (event.key === "Enter") {
+          select(this.typed ? parseInt(this.typed) - 1 : 0);
+        } else if (event.key === "Backspace") {
+          this.typed = this.typed.slice(0, -1);
+          clearTimeout(this.timerId);
         }
         return this.suppressEvent;
       },
     });
+    // The digits typed so far.
+    this.typed = "";
+    this.timerId = null;
 
     const container = DomUtils.createElement("div");
     container.id = "vimiumInputMarkerContainer";
@@ -756,6 +795,7 @@ class SmartInputSelector extends Mode {
   }
 
   exit() {
+    clearTimeout(this.timerId);
     super.exit();
     DomUtils.removeElement(this.container);
   }
