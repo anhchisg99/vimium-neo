@@ -417,7 +417,7 @@ const NormalModeCommands = {
   },
 
   // Smart input focus, bound to <enter> by default.
-  //  - Only search inputs and large inputs (e.g. a comment box) are candidates.
+  //  - Only search inputs are candidates.
   //  - A single candidate input is focused straight away. With several, numbered hints (1, 2, 3...)
   //    are shown; type a number to focus that input. <enter> picks #1.
   //  - Candidates are narrowed to an open dialog (e.g. a Facebook post), then the input nearest to
@@ -428,11 +428,15 @@ const NormalModeCommands = {
       return;
     }
     // <enter> is bound in normal mode, so it no longer activates (clicks) a focused link or button.
-    // Only search inputs and large inputs (e.g. the comment box of an open post) are considered,
-    // not the many small inputs on a page. Use focusInputByNumber to reach any input.
-    const inputs = SmartInputFocus.visibleInputs().filter((el) => SmartInputFocus.isEligible(el));
+    // Only search inputs are considered. Use focusInputByNumber to reach any other input.
+    const visible = SmartInputFocus.visibleInputs();
+    let inputs = visible.filter((el) => SmartInputFocus.isSearch(el));
     if (inputs.length === 0) {
-      HUD.show("No search or large input to focus.", 1000);
+      // Nothing is clearly a search input; look at the surrounding elements of each input.
+      inputs = visible.filter((el) => SmartInputFocus.looksLikeSearchByContext(el));
+    }
+    if (inputs.length === 0) {
+      HUD.show("No search input to focus.", 1000);
       return;
     }
     const { chosen, candidates } = SmartInputFocus.choose(inputs);
@@ -634,6 +638,12 @@ const SmartInputFocus = {
     if ((element.getAttribute("role") || "").toLowerCase() === "searchbox") {
       return true;
     }
+    if (
+      (element.getAttribute("enterkeyhint") || "").toLowerCase() === "search" ||
+      (element.getAttribute("inputmode") || "").toLowerCase() === "search"
+    ) {
+      return true;
+    }
     const text = [
       element.name,
       element.id,
@@ -643,20 +653,40 @@ const SmartInputFocus = {
     return /search|tìm kiếm|tim kiem|\bq\b/.test(text);
   },
 
-  // A large multi-line input, such as a comment box, as opposed to a small single-line field.
-  isLarge(element) {
-    const isMultiline = element.localName === "textarea" ||
-      (element.isContentEditable && element.localName !== "input");
-    if (!isMultiline) {
-      return false;
-    }
-    const rect = element.getBoundingClientRect();
-    return rect.width >= 200 && rect.height >= 32;
-  },
+  // Used when no input is clearly a search input. Looks at the input's nearby ancestors (up to 5
+  // levels, ignoring large containers) for hints that this is a search box: a role, id, class,
+  // name or label mentioning search, or a search button or icon next to the input.
+  looksLikeSearchByContext(element) {
+    const pattern = /search|tìm\s*kiếm|tim\s*kiem|\bquery\b/i;
+    const attributes = ["id", "class", "role", "name", "aria-label", "title", "data-testid",
+      "data-test", "data-test-id", "data-action", "action", "placeholder"];
+    const searchControlSelector = [
+      '[aria-label*="search" i]',
+      '[aria-label*="tìm kiếm" i]',
+      '[title*="search" i]',
+      '[data-testid*="search" i]',
+      'button[type="search"]',
+      '[class*="search" i]',
+    ].join(",");
 
-  // Inputs that the Enter key (focusInputSmart) may focus: search inputs and large inputs.
-  isEligible(element) {
-    return this.isSearch(element) || this.isLarge(element);
+    let ancestor = element.parentElement;
+    for (let level = 0; ancestor && level < 5; level++, ancestor = ancestor.parentElement) {
+      if (ancestor === document.body || ancestor === document.documentElement) {
+        break;
+      }
+      // Skip containers much larger than a search box (e.g. the whole page or a content column).
+      const rect = ancestor.getBoundingClientRect();
+      if (rect.height > 250) {
+        break;
+      }
+      if (attributes.some((name) => pattern.test(ancestor.getAttribute(name) || ""))) {
+        return true;
+      }
+      if (ancestor.querySelector(searchControlSelector)) {
+        return true;
+      }
+    }
+    return false;
   },
 
   distanceToClick(element, click) {

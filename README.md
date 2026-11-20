@@ -208,14 +208,18 @@ command mới đều có trong help dialog (`?`).
 | `Cmd+Shift+I` (`<m-I>`) | `LinkHints.activateModeToDownloadImage` | Hiện hint trên ảnh, gõ hint để tải ảnh |
 
 **Enter: `focusInputSmart`**
-- Chỉ xét **input search** và **input lớn** (textarea hoặc ô contenteditable rộng từ 200px, cao từ
-  32px, ví dụ ô bình luận của bài đăng đang mở). Các input nhỏ lẻ khác bị bỏ qua; muốn focus chúng
-  thì dùng `focusInputByNumber`. Không có input nào phù hợp thì hiện thông báo.
+- Chỉ xét **input search**. Các input khác bị bỏ qua; muốn focus chúng thì dùng
+  `focusInputByNumber`. Không có input search nào thì hiện thông báo "No search input to focus."
+- Cách nhận biết input search: `type=search`, `role=searchbox`, `enterkeyhint` hoặc `inputmode` là
+  `search`, nằm trong `role=search`, hoặc tên, id, placeholder, aria-label chứa "search" hay
+  "tìm kiếm". Nếu **không input nào** khớp, Vimium mở rộng ra các phần tử cha gần input (tối đa 5
+  cấp, bỏ qua vùng cao hơn 250px): cha có id, class, role, name, aria-label, title hay data-testid
+  chứa "search"/"tìm kiếm"/"query", hoặc bên trong cha có nút hay icon search. Hàm
+  `looksLikeSearchByContext` trong [mode_normal.js](content_scripts/mode_normal.js).
 - Một input duy nhất thì focus luôn. Nhiều input thì hiện số cạnh từng input (tối đa 9), gõ số để
   chọn, Enter chọn số 1.
-- Thứ tự ưu tiên: input trong dialog đang mở (ví dụ bài đăng Facebook), rồi input gần điểm click
-  gần nhất trên `facebook.com` và `messenger.com` (trong 60 giây, cách tối đa 300px), rồi input
-  search (nếu chỉ có đúng một thì focus luôn).
+- Nếu có nhiều input search, ưu tiên input nằm trong dialog đang mở, rồi input gần điểm click gần
+  nhất trên `facebook.com` và `messenger.com` (trong 60 giây, cách tối đa 300px).
 - Sau khi focus bằng command này, nhấn Enter (không Shift) trong input thì tự bỏ focus sau 100ms.
 - Enter không còn nhấp vào link hay button đang được focus.
 - Trên `gemini.google.com`, `claude.ai`, `chatgpt.com`, `openai.com` và host chứa `deepseek`, Vimium
