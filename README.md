@@ -225,7 +225,13 @@ command mới đều có trong help dialog (`?`).
 - Trên `gemini.google.com`, `claude.ai`, `chatgpt.com`, `openai.com` và host chứa `deepseek`, Vimium
   **không xử lý Enter**, để extension riêng của bạn (focus ô chat) nhận được phím. Trên các trang
   này Enter cũng không nhấp vào phần tử đang focus. Danh sách host nằm trong hàm
-  `shouldLeaveEnterToPage` ở [mode_normal.js](content_scripts/mode_normal.js).
+  `isAiChatSite` ở [mode_normal.js](content_scripts/mode_normal.js).
+- Cũng trên các trang này, ở normal mode, **phím ký tự chưa được map** (ví dụ `q`, `w`, `z`) bị Vimium
+  chặn lại, không để trang chuyển chúng vào ô chat. Các trang này có handler "gõ ở đâu cũng nhảy vào
+  ô chat", nên trước đây gõ nhầm phím sẽ làm chữ hiện trong ô nhập và ô nhập bị focus. Không bị chặn:
+  Enter, Space, phím có Ctrl/Cmd/Alt, phím chức năng (Esc, Tab, mũi tên...), phím bạn đã khai báo là
+  pass key, và mọi phím khi bạn đang ở trong một ô nhập. Trang không nằm trong danh sách host thì
+  hành vi không đổi.
 
 **Shift+Option+I: `focusInputByNumber`**
 - Luôn hiện số cho mọi input đang nhìn thấy, kể cả khi chỉ có một.

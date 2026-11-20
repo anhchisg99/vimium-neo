@@ -1,12 +1,32 @@
-// Sites where another extension implements its own <enter> behavior (focusing the chat input). On
-// these sites Vimium doesn't handle <enter>, so the event reaches that extension. Vimium's key
-// listener is on window, which runs before listeners on document, so otherwise Vimium would swallow
-// the key first.
-function shouldLeaveEnterToPage() {
+// AI chat sites. These pages have their own handlers which grab typing from anywhere on the page
+// and redirect it into the chat input, and some users run another extension there which implements
+// its own <enter> behavior (focusing the chat input).
+function isAiChatSite() {
   const host = globalThis.location?.hostname || "";
   return host === "gemini.google.com" || host === "claude.ai" ||
     host.endsWith(".claude.ai") || host === "chatgpt.com" || host.endsWith(".chatgpt.com") ||
     host.endsWith("openai.com") || host.includes("deepseek");
+}
+
+// On AI chat sites Vimium doesn't handle <enter>, so the event reaches the other extension. Vimium's
+// key listener is on window, which runs before listeners on document, so otherwise Vimium would
+// swallow the key first.
+const shouldLeaveEnterToPage = isAiChatSite;
+
+// In normal mode, a plain typed character which Vimium doesn't use is normally passed on to the
+// page. On AI chat sites the page responds by moving the text into the chat input, so keys pressed
+// for navigation (or by mistake) end up typed into the box. Returns true if this keydown is such a
+// stray character and should be swallowed.
+function isStrayTypingOnAiSite(event, keyChar) {
+  return isAiChatSite() &&
+    // Space activates a focused button and scrolls the page; leave it alone. Enter is handled
+    // separately (see shouldLeaveEnterToPage).
+    event.key !== " " &&
+    !event.isComposing && event.key !== "Process" &&
+    KeyboardUtils.isPrintable(event) &&
+    // If an editable element has the focus, the user is typing into it on purpose.
+    !DomUtils.isEditable(document.activeElement) &&
+    keyChar != null;
 }
 
 class NormalMode extends KeyHandlerMode {
@@ -18,15 +38,25 @@ class NormalMode extends KeyHandlerMode {
   }
 
   onKeydown(event) {
+    const keyChar = KeyboardUtils.getKeyCharString(event);
     // On those sites <enter> reaches the page, but it must not activate (click) a focused link or
     // button. Cancelling the default action doesn't stop the other extension from seeing the key.
     if (
-      shouldLeaveEnterToPage() && KeyboardUtils.getKeyCharString(event) === "<enter>" &&
+      shouldLeaveEnterToPage() && keyChar === "<enter>" &&
       !DomUtils.isEditable(document.activeElement)
     ) {
       event.preventDefault();
     }
-    return super.onKeydown(event);
+    const result = super.onKeydown(event);
+    // Keys which Vimium doesn't map are swallowed on AI chat sites so they can't be typed into the
+    // chat input. Keys the user has listed as pass keys still reach the page.
+    if (
+      result === this.continueBubbling && isStrayTypingOnAiSite(event, keyChar) &&
+      !this.isPassKey(keyChar)
+    ) {
+      return this.suppressEvent;
+    }
+    return result;
   }
 
   init(options) {
