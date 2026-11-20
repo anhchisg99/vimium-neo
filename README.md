@@ -163,6 +163,115 @@ keyboard.
   [Vimium New Tab Page extension](https://github.com/philc/vimium-new-tab/) is required.
 * Once that is installed, all new tabs will open a blank Vimium new tab page.
 
+## Changes in this fork
+
+Tài liệu về những gì đã được thêm hoặc sửa so với Vimium gốc, và cách cài đặt để dùng.
+
+### Cài đặt
+
+1. Mở `chrome://extensions`, bật **Developer mode**.
+2. Bấm **Load unpacked** và chọn thư mục của repo này.
+3. Sau mỗi lần sửa code: bấm nút reload của extension ở `chrome://extensions`, **rồi tải lại các tab
+   đang mở**. Tab chưa tải lại vẫn chạy code cũ, và có thể báo lỗi `Extension context invalidated`.
+4. Extension cần thêm quyền `downloads` (dùng cho tải ảnh). Chrome có thể hỏi xác nhận lần đầu.
+
+Chạy test (không cần cài Deno vào máy, dùng `npx`):
+
+```
+npx --yes deno run -A make.js test-unit        # unit test
+PUPPETEER_EXECUTABLE_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" \
+  npx --yes deno run -A make.js test-dom       # DOM test, chạy trong Chrome
+```
+
+Test e2e (`test-e2e`) hiện fail 9/9 cả trên bản Vimium gốc, nên không dùng được để kiểm tra. Nghi do
+Chrome bản chính thức không còn nạp extension bằng cờ dòng lệnh, chưa xác nhận.
+
+### Đổi phím tắt
+
+Mọi phím tắt dưới đây đổi được trong **Options → Custom key mappings**, cùng cách với các command
+khác của Vimium. Ví dụ:
+
+```
+map <a-I> focusInputByNumber     # gán hoặc đổi phím
+unmap <enter>                    # bỏ phím mặc định
+```
+
+Vimium viết Shift+chữ thành chữ hoa, nên Shift+Option+I là `<a-I>`, Cmd+Shift+I là `<m-I>`. Các
+command mới đều có trong help dialog (`?`).
+
+### Tính năng mới
+
+| Phím mặc định | Command | Việc làm |
+|---|---|---|
+| `Enter` | `focusInputSmart` | Focus input thông minh (xem bên dưới) |
+| `Shift+Option+I` (`<a-I>`) | `focusInputByNumber` | Đánh số 1, 2, 3... mọi input, gõ số để focus |
+| `Cmd+Shift+I` (`<m-I>`) | `LinkHints.activateModeToDownloadImage` | Hiện hint trên ảnh, gõ hint để tải ảnh |
+
+**Enter: `focusInputSmart`**
+- Một input duy nhất thì focus luôn. Nhiều input thì hiện số cạnh từng input (tối đa 9), gõ số để
+  chọn, Enter chọn số 1.
+- Thứ tự ưu tiên: input trong dialog đang mở (ví dụ bài đăng Facebook), rồi input gần điểm click
+  gần nhất trên `facebook.com` và `messenger.com` (trong 60 giây, cách tối đa 300px), rồi input
+  search (nếu chỉ có đúng một thì focus luôn).
+- Sau khi focus bằng command này, nhấn Enter (không Shift) trong input thì tự bỏ focus sau 100ms.
+- Enter không còn nhấp vào link hay button đang được focus.
+- Trên `gemini.google.com`, `claude.ai`, `chatgpt.com`, `openai.com` và host chứa `deepseek`, Vimium
+  **không xử lý Enter**, để extension riêng của bạn (focus ô chat) nhận được phím. Trên các trang
+  này Enter cũng không nhấp vào phần tử đang focus. Danh sách host nằm trong hàm
+  `shouldLeaveEnterToPage` ở [mode_normal.js](content_scripts/mode_normal.js).
+
+**Shift+Option+I: `focusInputByNumber`**
+- Luôn hiện số cho mọi input đang nhìn thấy, kể cả khi chỉ có một.
+- Nhiều hơn 9 input thì gõ được số nhiều chữ số (ví dụ `12`): chọn ngay khi số không thể là phần đầu
+  của số lớn hơn, nếu không thì chờ 700ms hoặc nhấn Enter. Backspace xóa chữ số vừa gõ.
+- **Tắt trên `translate.google.com`** (không làm gì).
+
+**Tải ảnh: Cmd+Shift+I**
+- Hint chỉ hiện trên thẻ `<img>` đang nhìn thấy, từ 16px trở lên. Không nhận ảnh nền CSS, canvas, svg.
+- URL `data:` hoặc `blob:` được tải trong trang, URL khác tải qua `chrome.downloads` ở background.
+
+**Màu số hint của input.** Các số có class riêng `vimiumInputNumber`, tách khỏi hint link, theo
+Catppuccin Frappe: nền `#a6d189`, chữ và viền `#292c3c`. Muốn đổi màu, sửa khối
+`vimiumInputNumber` trong [vimium.css](content_scripts/vimium.css). Ô "CSS for Vimium UI" trong
+Options không ảnh hưởng tới các số này.
+
+**Google Translate (`translate.google.com`)**, file [google_translate.js](content_scripts/google_translate.js):
+- Ô nhập nguồn không thể focus bằng click, Tab, hay do chính trang gọi. Cách duy nhất là nhấn
+  **Enter** ở normal mode.
+- Khi gõ, ô được tô sáng viền xanh. Trong lúc gõ, Vimium giữ lại các sự kiện `input` nên Google chưa
+  dịch. Nhấn Enter lần nữa (hoặc Esc) thì bỏ focus và Google bắt đầu dịch. Shift+Enter xuống dòng.
+- Ô tự bỏ focus khi chuyển trang (đổi ngôn ngữ, đổi đường dẫn). Việc này dò URL mỗi 300ms.
+- Cách "giữ lại input event" chưa kiểm chứng trên trang thật. Nếu Google không dịch sau Enter thì
+  cần chỉnh lại. Selector ô nhập có thể cần sửa nếu Google đổi giao diện.
+
+### Sửa lỗi và cải thiện
+
+- **Visual mode:** Cmd+C (Ctrl+C trên Windows/Linux) giờ copy chữ đang chọn rồi thoát visual mode như
+  `y`. Trình duyệt tự thực hiện việc copy, thay vì ghi clipboard bất đồng bộ qua iframe HUD, vốn
+  có thể thất bại và để lại chữ cũ.
+- **Clipboard (HUD):** nếu `navigator.clipboard.writeText` bị từ chối thì thử lại bằng
+  `execCommand("copy")`, luôn trả lại focus, và báo lỗi nếu vẫn thất bại. Paste luôn gửi phản hồi
+  để iframe HUD không bị kẹt. Khi đọc clipboard lỗi, lệnh mở URL từ clipboard không làm gì.
+- **Tìm kiếm (`/`):** thay mọi khoảng trắng không ngắt (`\u00A0`) trong truy vấn, trước đây chỉ thay
+  cái đầu tiên.
+- **Cuộn trang:** trên trang ứng dụng một trang (chat, v.v.) vùng cuộn thường là một div bên trong.
+  Nếu vùng cuộn đã nhớ bị xóa khỏi DOM hoặc không cuộn được, Vimium quét lại để chọn vùng cuộn
+  khác (cả trong shadow DOM mở). Xem [scroller.js](content_scripts/scroller.js).
+- **Extension bị reload:** `onFocus` và `checkEnabledAfterURLChange` tự gỡ khi extension đã bị
+  reload, thay vì ném lỗi `Extension context invalidated`.
+- **Link hint nhanh hơn:** dùng `elementFromPoint` thay `elementsFromPoint` khi kiểm tra phần tử bị
+  che (tránh dựng cả chồng phần tử, gọi tới 5 lần cho mỗi hint), và gắn các marker vào DOM bằng một
+  `DocumentFragment`. Chưa đo tốc độ thực tế. Tắt "Use the link's name and characters for link-hint
+  filtering" trong Options cũng làm bước `f` nhẹ hơn.
+
+### Hạn chế đã biết
+
+- Phần lớn các tính năng trên **chưa được thử trên trình duyệt thật**, mới có test unit và DOM
+  (không kiểm tra các tính năng này).
+- Việc nhận biết khung bài đăng và khung chat của Facebook dựa trên thuộc tính chung (`role=dialog`,
+  vị trí click), có thể lệch nếu Facebook đổi cấu trúc.
+- Chỉ sửa `manifest.json` cho Chrome. Nếu build cho Firefox thì cần thêm quyền `downloads` tương tự.
+
 ## More documentation
 
 * [FAQ](https://github.com/philc/vimium/wiki/FAQ)
