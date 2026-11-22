@@ -171,6 +171,11 @@ const checkVisibility = function (element) {
   // If the activated element has been scrolled completely offscreen, then subsequent changes in its
   // scroll position will not provide any more visual feedback to the user. Therefore, we deactivate
   // it so that subsequent scrolls affect the parent element.
+  // activatedElement can be null here: Scroller.reset() clears it when the URL changes, which can
+  // happen while a smooth scroll is still animating.
+  if (activatedElement == null) {
+    return;
+  }
   const rect = activatedElement.getBoundingClientRect();
   if (
     (rect.bottom < 0) || (rect.top > globalThis.innerHeight) || (rect.right < 0) ||
@@ -208,6 +213,9 @@ const collectScrollableCandidates = function (direction) {
 // result briefly, including the "nothing found" result. Without this, every j/k press on a page
 // whose main scroller isn't the document re-walks the whole DOM.
 const BEST_ELEMENT_CACHE_MS = 1500;
+// A "nothing found" result is only trusted briefly: on a single-page app the scrollable container
+// can appear a moment after the user's first attempt to scroll.
+const BEST_ELEMENT_NEGATIVE_CACHE_MS = 250;
 let bestElementCache = null;
 
 const OVERFLOW_SCROLLABLE = new Set(["auto", "scroll", "overlay"]);
@@ -215,17 +223,29 @@ const OVERFLOW_SCROLLABLE = new Set(["auto", "scroll", "overlay"]);
 // Find the best element to scroll: the scrollable element under the center of the viewport if
 // there is one, otherwise the largest visible scrollable element.
 const findBestScrollableElement = function (direction) {
+  const props = scrollProperties[direction];
   const scrollingElement = getScrollingElement();
-  if (scrollingElement && scrollingElement.scrollHeight > globalThis.innerHeight + 1) {
-    const overflow = globalThis.getComputedStyle(scrollingElement).getPropertyValue("overflow-y");
-    if (overflow !== "hidden") return scrollingElement;
+  if (scrollingElement) {
+    const viewSize = direction === "x" ? globalThis.innerWidth : globalThis.innerHeight;
+    if (scrollingElement[props.max] > viewSize + 1) {
+      const overflow = globalThis.getComputedStyle(scrollingElement)
+        .getPropertyValue(direction === "x" ? "overflow-x" : "overflow-y");
+      if (overflow !== "hidden") return scrollingElement;
+    }
   }
 
   const now = performance.now();
   const cache = bestElementCache;
-  if (cache && cache.direction === direction && now - cache.at < BEST_ELEMENT_CACHE_MS) {
-    if (cache.element == null) return null;
-    if (cache.element.isConnected && shouldScroll(cache.element, direction)) return cache.element;
+  if (cache && cache.direction === direction) {
+    const age = now - cache.at;
+    if (cache.element == null) {
+      if (age < BEST_ELEMENT_NEGATIVE_CACHE_MS) return null;
+    } else if (
+      age < BEST_ELEMENT_CACHE_MS && cache.element.isConnected &&
+      shouldScroll(cache.element, direction)
+    ) {
+      return cache.element;
+    }
   }
 
   const candidates = collectScrollableCandidates(direction);
@@ -468,7 +488,7 @@ const Scroller = {
     if (continuous == null) {
       continuous = true;
     }
-    if (!getScrollingElement() && amount instanceof Number) {
+    if (!getScrollingElement() && typeof amount === "number") {
       if (direction === "x") {
         globalThis.scrollBy(amount, 0);
       } else {
