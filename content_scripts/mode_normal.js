@@ -8,9 +8,9 @@ function isAiChatSite() {
     host.endsWith("openai.com") || host.includes("deepseek");
 }
 
-// On AI chat sites Vimium doesn't handle <enter>, so the event reaches the other extension. Vimium's
-// key listener is on window, which runs before listeners on document, so otherwise Vimium would
-// swallow the key first.
+// On AI chat sites Vimium doesn't handle <enter>, so the event reaches the other extension.
+// Vimium's key listener is on window, which runs before listeners on document, so otherwise Vimium
+// would swallow the key first.
 const shouldLeaveEnterToPage = isAiChatSite;
 
 // In normal mode, a plain typed character which Vimium doesn't use is normally passed on to the
@@ -437,7 +437,8 @@ const NormalModeCommands = {
     if (globalThis.location.hostname === "translate.google.com") {
       return;
     }
-    const inputs = SmartInputFocus.visibleInputs();
+    // When a dialog or popup is open, only its inputs are numbered; the page behind it is ignored.
+    const inputs = SmartInputFocus.scopeToPopup(SmartInputFocus.visibleInputs());
     if (inputs.length === 0) {
       HUD.show("There are no inputs to focus.", 1000);
       return;
@@ -726,19 +727,96 @@ const SmartInputFocus = {
     return Math.hypot(dx, dy);
   },
 
+  // Dialogs and popups which declare themselves as such: ARIA dialogs, native <dialog>, and
+  // popovers.
+  openDialogs() {
+    const dialogs = new Set(document.querySelectorAll(
+      '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]',
+    ));
+    // Popovers shown with the Popover API. Older browsers don't know :popover-open, and an
+    // unsupported selector throws, so query it separately.
+    try {
+      for (const el of document.querySelectorAll("[popover]:popover-open")) {
+        dialogs.add(el);
+      }
+    } catch (_error) {
+      // Not supported.
+    }
+    return Array.from(dialogs);
+  },
+
+  // Many sites build their popups from plain elements with no dialog role. Find the visible
+  // elements which look like one: a class name mentioning a modal or popup, positioned over the
+  // page. Only elements containing some of `inputs` are considered.
+  classHintedPopups(inputs) {
+    const words = ["modal", "popup", "popover", "dialog", "lightbox", "overlay"];
+    const selector = words.map((word) => `[class*="${word}" i]`).join(",");
+    return Array.from(document.querySelectorAll(selector)).filter((el) => {
+      if (!inputs.some((input) => el.contains(input))) {
+        return false;
+      }
+      const style = globalThis.getComputedStyle(el);
+      return ["fixed", "absolute"].includes(style.position) && style.display !== "none" &&
+        style.visibility !== "hidden" && parseFloat(style.opacity) !== 0;
+    });
+  },
+
+  // If a dialog or popup which contains some of `inputs` is open, returns the one the user is most
+  // likely working in; otherwise null. That's the dialog holding the focused element, else the one
+  // the user last clicked in, else the topmost one (the last in document order, which is also the
+  // innermost when dialogs are nested).
+  topDialog(inputs) {
+    let dialogs = this.openDialogs().filter((d) => inputs.some((el) => d.contains(el)));
+    if (dialogs.length === 0) {
+      dialogs = this.classHintedPopups(inputs);
+    }
+    if (dialogs.length === 0) {
+      return null;
+    }
+    const active = document.activeElement;
+    const clickTarget = this.lastClick && this.lastClick.target;
+    return (active && dialogs.findLast((d) => d.contains(active))) ||
+      (clickTarget && dialogs.findLast((d) => d.contains(clickTarget))) ||
+      dialogs[dialogs.length - 1];
+  },
+
+  // True if something else is painted over the middle of `el`, such as the backdrop of a modal, so
+  // that a click on it wouldn't reach the input.
+  isCovered(el) {
+    const rect = DomUtils.getVisibleClientRect(el, true);
+    if (rect == null) {
+      return false;
+    }
+    const x = rect.left + (rect.width / 2);
+    const y = rect.top + (rect.height / 2);
+    const hit = document.elementFromPoint(x, y);
+    return hit != null && hit !== el && !el.contains(hit) && !hit.contains(el) &&
+      !Array.from(el.labels || []).some((label) => label.contains(hit));
+  },
+
+  // When a popup is open, only its inputs can be used; everything behind it is left out.
+  //  - If a dialog or popup is recognized (see topDialog), only the inputs inside it are kept.
+  //  - Otherwise, inputs hidden behind an overlay, or in a part of the page which the site marked
+  //    as inert or aria-hidden (which is what modal libraries do to the page behind a modal), are
+  //    dropped.
+  // If that would leave nothing, all of `inputs` are returned.
+  scopeToPopup(inputs) {
+    const popup = this.topDialog(inputs);
+    const scoped = popup ? inputs.filter((el) => popup.contains(el)) : inputs;
+    const reachable = scoped.filter((el) =>
+      el.closest('[inert], [aria-hidden="true"]') == null && !this.isCovered(el)
+    );
+    return reachable.length > 0 ? reachable : scoped;
+  },
+
   // Returns { chosen, candidates }. `chosen` is set when there's an unambiguous input to focus;
   // otherwise `candidates` is the list, best first, to offer as numbered hints.
   choose(inputs) {
     let candidates = inputs;
 
-    // 1. If a dialog containing inputs is open (e.g. a Facebook post), only consider its inputs. If
-    // the user clicked inside one of several dialogs, use that one; else use the topmost.
-    const dialogs = Array.from(document.querySelectorAll('[role="dialog"], [aria-modal="true"]'))
-      .filter((d) => candidates.some((el) => d.contains(el)));
-    if (dialogs.length > 0) {
-      const clicked = this.lastClick && this.lastClick.target &&
-        dialogs.find((d) => d.contains(this.lastClick.target));
-      const dialog = clicked || dialogs[dialogs.length - 1];
+    // 1. If a dialog containing inputs is open (e.g. a Facebook post), only consider its inputs.
+    const dialog = this.topDialog(candidates);
+    if (dialog != null) {
       candidates = candidates.filter((el) => dialog.contains(el));
     }
     if (candidates.length === 1) {

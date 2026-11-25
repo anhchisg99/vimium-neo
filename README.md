@@ -238,6 +238,23 @@ command mới đều có trong help dialog (`?`).
 - Nhiều hơn 9 input thì gõ được số nhiều chữ số (ví dụ `12`): chọn ngay khi số không thể là phần đầu
   của số lớn hơn, nếu không thì chờ 700ms hoặc nhấn Enter. Backspace xóa chữ số vừa gõ.
 - Sau khi chọn, input **không** tự bỏ focus khi bạn nhấn Enter (khác với `focusInputSmart`).
+- **Khi có dialog/popup đang mở, chỉ đánh số input trong popup đó**, bỏ qua toàn bộ input ở nền
+  (kể cả popup không modal). Hàm `scopeToPopup` trong
+  [mode_normal.js](content_scripts/mode_normal.js) nhận diện popup theo thứ tự:
+  1. Popup tự khai báo: `role="dialog"`, `role="alertdialog"`, `aria-modal="true"`, `<dialog open>`
+     (cả `show()` lẫn `showModal()`), popover đang mở.
+  2. Nếu không có: phần tử đang hiện, đặt `position: fixed` hoặc `absolute`, có class chứa `modal`,
+     `popup`, `popover`, `dialog`, `lightbox` hoặc `overlay` (ví dụ Bootstrap không có `role`).
+  3. Nếu vẫn không nhận ra popup: loại các input bị lớp phủ (backdrop) che mất giữa ô, và input nằm
+     trong vùng `aria-hidden="true"` hoặc `inert` (thư viện modal thường đánh dấu phần nền như vậy).
+  Có nhiều popup thì chọn popup đang chứa phần tử có focus, rồi popup bạn vừa click vào, rồi popup
+  trên cùng (lồng nhau thì lấy popup trong cùng). Nếu việc lọc làm không còn input nào thì quay về
+  danh sách đầy đủ. Dialog bị ẩn hoặc không chứa input thì bị bỏ qua. Thanh header hoặc sidebar
+  cố định có ô tìm kiếm **không** bị coi là popup. `focusInputSmart` (Enter) dùng chung bước 1 và 2
+  khi thu hẹp input theo popup.
+- **Chưa hỗ trợ:** popup nằm trong shadow DOM hoặc trong iframe (lệnh này chỉ thấy input của trang
+  chính), và popup vẽ bằng `div` thuần, không `role`, không class gợi ý, không lớp phủ che nền,
+  không `aria-hidden` ở nền. Gặp trang như vậy thì báo để thêm cách nhận diện.
 - Dùng được cả khi đang focus một input: nhấn lại phím tắt để hiện số và chuyển sang input khác.
   Chỉ áp dụng cho phím có phím bổ trợ (Alt, Ctrl, Cmd), để phím chữ thường vẫn gõ vào input.
 - **Tắt trên `translate.google.com`** (không làm gì).

@@ -215,6 +215,76 @@ context("Site-specific link hints", () => {
   });
 });
 
+context("Numbering inputs while a popup is open", () => {
+  const input = (id) => `<input id="${id}" style="display: block">`;
+  const background = input("b1") + input("b2");
+  // A popup positioned over the page.
+  const popup = (attributes, inner) =>
+    `<div ${attributes} style="position: fixed; top: 150px; left: 300px; z-index: 50; ` +
+    `background: white">${inner}</div>`;
+  // The ids of the inputs which focusInputByNumber would number.
+  const numbered = () =>
+    SmartInputFocus.scopeToPopup(SmartInputFocus.visibleInputs()).map((el) => el.id);
+
+  setup(() => stub(SmartInputFocus, "lastClick", null));
+  teardown(() => document.getElementById("test-div").innerHTML = "");
+
+  should("number every input when no popup is open", () => {
+    document.getElementById("test-div").innerHTML = background;
+    assert.equal(["b1", "b2"], numbered());
+  });
+
+  should("only number inputs inside a dialog, modal or not", () => {
+    document.getElementById("test-div").innerHTML = background +
+      popup('role="dialog"', input("d1") + input("d2")) + input("after");
+    assert.equal(["d1", "d2"], numbered());
+    document.getElementById("test-div").innerHTML = background +
+      popup('role="dialog" aria-modal="true"', input("d1"));
+    assert.equal(["d1"], numbered());
+  });
+
+  should("only number inputs inside the innermost of nested dialogs", () => {
+    document.getElementById("test-div").innerHTML = background + popup(
+      'role="dialog"',
+      input("d1") + `<div role="dialog">${input("n1")}${input("n2")}</div>`,
+    );
+    assert.equal(["n1", "n2"], numbered());
+  });
+
+  should("recognize a popup which has a modal-like class name but no role", () => {
+    document.getElementById("test-div").innerHTML = background +
+      popup('class="modal fade show"', input("d1") + input("d2"));
+    assert.equal(["d1", "d2"], numbered());
+  });
+
+  should("drop inputs hidden behind the backdrop of a popup built from plain elements", () => {
+    document.getElementById("test-div").innerHTML = background +
+      '<div class="x1" style="position: fixed; inset: 0; z-index: 40; background: #0006"></div>' +
+      popup('class="y2"', input("d1") + input("d2"));
+    assert.equal(["d1", "d2"], numbered());
+  });
+
+  should("drop inputs in a part of the page marked aria-hidden or inert", () => {
+    document.getElementById("test-div").innerHTML = `<div aria-hidden="true">${input("b1")}</div>` +
+      `<div inert>${input("b2")}</div>` + popup('class="y2"', input("d1"));
+    assert.equal(["d1"], numbered());
+  });
+
+  should("ignore a dialog which is hidden or has no inputs", () => {
+    document.getElementById("test-div").innerHTML = background +
+      `<div role="dialog" style="display: none">${input("hidden")}</div>` +
+      popup('role="dialog"', "<p>We use cookies</p>");
+    assert.equal(["b1", "b2"], numbered());
+  });
+
+  should("keep fixed header or sidebar inputs when there is no popup", () => {
+    document.getElementById("test-div").innerHTML =
+      '<div class="site-header" style="position: fixed; top: 0; left: 0; width: 200px">' +
+      `${input("h1")}</div><div style="margin-top: 80px">${background}</div>`;
+    assert.equal(["h1", "b1", "b2"], numbered());
+  });
+});
+
 context("link hints for image maps", () => {
   setup(() => {
     const testContent = '<img usemap="#the-map" style="width: 50px; height: 50px">' +
