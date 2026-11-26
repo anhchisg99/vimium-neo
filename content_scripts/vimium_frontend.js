@@ -391,8 +391,10 @@ globalThis.lastFocusedInput = (function () {
   globalThis.addEventListener(
     "focus",
     forTrusted(function (event) {
-      if (DomUtils.isEditable(event.target)) {
-        recentlyFocusedElement = event.target;
+      // The first entry of the path is the real target even when it's inside a shadow root.
+      const target = event.composedPath?.()[0] ?? event.target;
+      if (DomUtils.isEditable(target)) {
+        recentlyFocusedElement = target;
       }
     }),
     true,

@@ -252,9 +252,15 @@ command mới đều có trong help dialog (`?`).
   danh sách đầy đủ. Dialog bị ẩn hoặc không chứa input thì bị bỏ qua. Thanh header hoặc sidebar
   cố định có ô tìm kiếm **không** bị coi là popup. `focusInputSmart` (Enter) dùng chung bước 1 và 2
   khi thu hẹp input theo popup.
-- **Chưa hỗ trợ:** popup nằm trong shadow DOM hoặc trong iframe (lệnh này chỉ thấy input của trang
-  chính), và popup vẽ bằng `div` thuần, không `role`, không class gợi ý, không lớp phủ che nền,
-  không `aria-hidden` ở nền. Gặp trang như vậy thì báo để thêm cách nhận diện.
+- **Input trong Shadow DOM** (trang dựng bằng web component, ví dụ ô tìm kiếm của Reddit):
+  `focusInputByNumber`, `focusInputSmart` (Enter) và `gi` đều thấy input nằm trong shadow root loại
+  `open`, kể cả shadow root lồng nhau. Popup nằm trong shadow root, hoặc shadow root nằm trong popup,
+  cũng được nhận diện. XPath và `querySelectorAll` không tự đi vào shadow root, nên code duyệt DOM
+  bằng `DomUtils.getAllElements`, và dùng `DomUtils.composedContains`, `composedClosest`,
+  `getDeepActiveElement` ([dom_utils.js](lib/dom_utils.js)) khi cần kiểm tra qua ranh giới shadow.
+- **Chưa hỗ trợ:** shadow root loại `closed` và input nằm trong iframe (lệnh chỉ thấy input của frame
+  đang có focus), và popup vẽ bằng `div` thuần, không `role`, không class gợi ý, không lớp phủ che
+  nền, không `aria-hidden` ở nền. Gặp trang như vậy thì báo để thêm cách nhận diện.
 - Dùng được cả khi đang focus một input: nhấn lại phím tắt để hiện số và chuyển sang input khác.
   Chỉ áp dụng cho phím có phím bổ trợ (Alt, Ctrl, Cmd), để phím chữ thường vẫn gõ vào input.
 - **Tắt trên `translate.google.com`** (không làm gì).

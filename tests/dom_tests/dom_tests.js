@@ -285,6 +285,104 @@ context("Numbering inputs while a popup is open", () => {
   });
 });
 
+context("Focusing inputs inside shadow roots", () => {
+  const testDiv = () => document.getElementById("test-div");
+  const ids = (elements) => elements.map((el) => el.id);
+  const numbered = () => ids(SmartInputFocus.scopeToPopup(SmartInputFocus.visibleInputs()));
+  const addInput = (parent, id) =>
+    parent.insertAdjacentHTML("beforeend", `<input id="${id}" style="display: block">`);
+
+  // Adds a host element to `parent`, and returns the host's new shadow root.
+  const addShadowRoot = (parent, html) => {
+    const host = document.createElement("div");
+    parent.appendChild(host);
+    const shadowRoot = host.attachShadow({ mode: "open" });
+    shadowRoot.innerHTML = html;
+    return shadowRoot;
+  };
+
+  // The shape of Reddit's search bar: a form in a shadow root, with the input in a nested one.
+  const addShadowSearch = (parent) => {
+    const outer = addShadowRoot(
+      parent,
+      '<form class="reddit-search-bar"><div class="search-input"><span></span></div></form>',
+    );
+    const inner = addShadowRoot(outer.querySelector("span"), '<input id="shadow-search" name="q">');
+    return inner.querySelector("input");
+  };
+
+  setup(() => {
+    initializeModeState();
+    stub(SmartInputFocus, "lastClick", null);
+  });
+
+  teardown(() => {
+    DomUtils.getDeepActiveElement()?.blur();
+    testDiv().innerHTML = "";
+  });
+
+  should("find inputs inside nested shadow roots, in page order", () => {
+    addShadowSearch(testDiv());
+    addInput(testDiv(), "comment");
+    assert.equal(["shadow-search", "comment"], ids(SmartInputFocus.visibleInputs()));
+  });
+
+  should("not treat an input in a shadow root as covered when numbering inputs", () => {
+    addShadowSearch(testDiv());
+    addInput(testDiv(), "comment");
+    assert.equal(["shadow-search", "comment"], numbered());
+  });
+
+  should("drop an input which is covered by an overlay within the same shadow root", () => {
+    addShadowRoot(
+      testDiv(),
+      '<input id="under">' +
+        '<div style="position: fixed; inset: 0; z-index: 40; background: #0006"></div>' +
+        '<div style="position: fixed; top: 150px; left: 300px; z-index: 50; background: white">' +
+        '<input id="over"></div>',
+    );
+    assert.equal(["over"], numbered());
+  });
+
+  should("recognize a search region around a shadow root", () => {
+    testDiv().innerHTML = '<div role="search"></div>';
+    const shadowRoot = addShadowRoot(testDiv().firstChild, '<input id="plain">');
+    assert.isTrue(SmartInputFocus.isSearch(shadowRoot.querySelector("input")));
+  });
+
+  should("only number the inputs of a dialog which is inside a shadow root", () => {
+    addInput(testDiv(), "background");
+    addShadowRoot(
+      testDiv(),
+      '<div role="dialog" style="position: fixed; top: 150px; left: 300px">' +
+        '<input id="in-dialog"></div>',
+    );
+    assert.equal(["in-dialog"], numbered());
+  });
+
+  should("only number the inputs of shadow roots which are inside a dialog", () => {
+    addInput(testDiv(), "background");
+    testDiv().insertAdjacentHTML(
+      "beforeend",
+      '<div role="dialog" style="position: fixed; top: 150px; left: 300px"></div>',
+    );
+    addShadowSearch(testDiv().querySelector("[role=dialog]"));
+    assert.equal(["shadow-search"], numbered());
+  });
+
+  should("report the focused element inside nested shadow roots", () => {
+    const input = addShadowSearch(testDiv());
+    input.focus();
+    assert.isTrue(DomUtils.getDeepActiveElement() === input);
+  });
+
+  should("focus an input in a shadow root with focusInput", () => {
+    const input = addShadowSearch(testDiv());
+    NormalModeCommands.focusInput(1);
+    assert.isTrue(DomUtils.getDeepActiveElement() === input);
+  });
+});
+
 context("link hints for image maps", () => {
   setup(() => {
     const testContent = '<img usemap="#the-map" style="width: 50px; height: 50px">' +

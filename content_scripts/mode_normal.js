@@ -358,20 +358,10 @@ const NormalModeCommands = {
     // elements, with the currently-focused element highlighted specially. Tabbing will shift focus
     // to the next input element. Pressing any other key will remove the overlays and the special
     // tab behavior.
-    let element, selectedInputIndex;
-    const resultSet = DomUtils.evaluateXPath(
-      textInputXPath,
-      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-    );
-    const visibleInputs = [];
-
-    for (let i = 0, end = resultSet.snapshotLength; i < end; i++) {
-      element = resultSet.snapshotItem(i);
-      if (!DomUtils.getVisibleClientRect(element, true)) {
-        continue;
-      }
-      visibleInputs.push({ element, index: i, rect: Rect.copy(element.getBoundingClientRect()) });
-    }
+    let selectedInputIndex;
+    const visibleInputs = getVisibleTextInputs().map((element, index) => (
+      { element, index, rect: Rect.copy(element.getBoundingClientRect()) }
+    ));
 
     visibleInputs.sort(
       function ({ element: element1, index: i1 }, { element: element2, index: i2 }) {
@@ -506,20 +496,28 @@ const NormalModeCommands = {
 // page and use a request to fetch it each time.
 // Should we include the HTML5 date pickers here?
 
-// The corresponding XPath for such elements.
-const textInputXPath = (function () {
+// The corresponding CSS selector for such elements.
+const textInputSelector = (function () {
   const textInputTypes = ["text", "search", "email", "url", "number", "password", "date", "tel"];
-  const inputElements = [
-    "input[" +
-    "(" + textInputTypes.map((type) => '@type="' + type + '"').join(" or ") + "or not(@type))" +
-    " and not(@disabled or @readonly)]",
+  const types = [":not([type])", ...textInputTypes.map((type) => `[type="${type}"]`)].join(", ");
+  return [
+    `input:is(${types}):not([disabled], [readonly])`,
     "textarea",
-    "*[@contenteditable='' or translate(@contenteditable, 'TRUE', 'true')='true']",
-  ];
-  if (typeof DomUtils !== "undefined" && DomUtils !== null) {
-    return DomUtils.makeXPath(inputElements);
-  }
+    '[contenteditable=""]',
+    '[contenteditable="true" i]',
+  ].join(", ");
 })();
+
+// The visible text inputs on the page (or in the fullscreen element), in page order, including
+// those inside open shadow roots, as used by sites built from web components such as Reddit.
+function getVisibleTextInputs() {
+  const root = document.webkitIsFullScreen
+    ? document.webkitFullscreenElement
+    : document.documentElement;
+  return DomUtils.getAllElements(root).filter((element) =>
+    element.matches(textInputSelector) && DomUtils.getVisibleClientRect(element, true)
+  );
+}
 
 // used by the findAndFollow* functions.
 const followLink = function (linkElement) {
@@ -648,22 +646,11 @@ const SmartInputFocus = {
   },
 
   visibleInputs() {
-    const resultSet = DomUtils.evaluateXPath(
-      textInputXPath,
-      XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-    );
-    const inputs = [];
-    for (let i = 0; i < resultSet.snapshotLength; i++) {
-      const element = resultSet.snapshotItem(i);
-      if (DomUtils.getVisibleClientRect(element, true)) {
-        inputs.push(element);
-      }
-    }
-    return inputs;
+    return getVisibleTextInputs();
   },
 
   isSearch(element) {
-    if (element.type === "search" || element.closest('[role="search"]')) {
+    if (element.type === "search" || DomUtils.composedClosest(element, '[role="search"]')) {
       return true;
     }
     if ((element.getAttribute("role") || "").toLowerCase() === "searchbox") {
@@ -700,8 +687,12 @@ const SmartInputFocus = {
       '[class*="search" i]',
     ].join(",");
 
-    let ancestor = element.parentElement;
-    for (let level = 0; ancestor && level < 5; level++, ancestor = ancestor.parentElement) {
+    let ancestor = DomUtils.getComposedParent(element);
+    for (
+      let level = 0;
+      ancestor && level < 5;
+      level++, ancestor = DomUtils.getComposedParent(ancestor)
+    ) {
       if (ancestor === document.body || ancestor === document.documentElement) {
         break;
       }
@@ -730,19 +721,23 @@ const SmartInputFocus = {
   // Dialogs and popups which declare themselves as such: ARIA dialogs, native <dialog>, and
   // popovers.
   openDialogs() {
-    const dialogs = new Set(document.querySelectorAll(
-      '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]',
-    ));
-    // Popovers shown with the Popover API. Older browsers don't know :popover-open, and an
-    // unsupported selector throws, so query it separately.
-    try {
-      for (const el of document.querySelectorAll("[popover]:popover-open")) {
-        dialogs.add(el);
-      }
-    } catch (_error) {
-      // Not supported.
+    const selector = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]';
+    return DomUtils.getAllElements().filter((el) =>
+      el.matches(selector) || this.isOpenPopover(el)
+    );
+  },
+
+  // True if `el` is a popover which is currently shown with the Popover API.
+  isOpenPopover(el) {
+    if (!el.hasAttribute("popover")) {
+      return false;
     }
-    return Array.from(dialogs);
+    // Older browsers don't know :popover-open, and an unsupported selector throws.
+    try {
+      return el.matches(":popover-open");
+    } catch (_error) {
+      return false;
+    }
   },
 
   // Many sites build their popups from plain elements with no dialog role. Find the visible
@@ -751,8 +746,8 @@ const SmartInputFocus = {
   classHintedPopups(inputs) {
     const words = ["modal", "popup", "popover", "dialog", "lightbox", "overlay"];
     const selector = words.map((word) => `[class*="${word}" i]`).join(",");
-    return Array.from(document.querySelectorAll(selector)).filter((el) => {
-      if (!inputs.some((input) => el.contains(input))) {
+    return DomUtils.getAllElements().filter((el) => {
+      if (!el.matches(selector) || !inputs.some((input) => DomUtils.composedContains(el, input))) {
         return false;
       }
       const style = globalThis.getComputedStyle(el);
@@ -766,17 +761,18 @@ const SmartInputFocus = {
   // the user last clicked in, else the topmost one (the last in document order, which is also the
   // innermost when dialogs are nested).
   topDialog(inputs) {
-    let dialogs = this.openDialogs().filter((d) => inputs.some((el) => d.contains(el)));
+    const contains = DomUtils.composedContains;
+    let dialogs = this.openDialogs().filter((d) => inputs.some((el) => contains(d, el)));
     if (dialogs.length === 0) {
       dialogs = this.classHintedPopups(inputs);
     }
     if (dialogs.length === 0) {
       return null;
     }
-    const active = document.activeElement;
+    const active = DomUtils.getDeepActiveElement();
     const clickTarget = this.lastClick && this.lastClick.target;
-    return (active && dialogs.findLast((d) => d.contains(active))) ||
-      (clickTarget && dialogs.findLast((d) => d.contains(clickTarget))) ||
+    return (active && dialogs.findLast((d) => contains(d, active))) ||
+      (clickTarget && dialogs.findLast((d) => contains(d, clickTarget))) ||
       dialogs[dialogs.length - 1];
   },
 
@@ -789,9 +785,12 @@ const SmartInputFocus = {
     }
     const x = rect.left + (rect.width / 2);
     const y = rect.top + (rect.height / 2);
-    const hit = document.elementFromPoint(x, y);
-    return hit != null && hit !== el && !el.contains(hit) && !hit.contains(el) &&
-      !Array.from(el.labels || []).some((label) => label.contains(hit));
+    // This descends into shadow roots. document.elementFromPoint stops at a shadow root's host,
+    // which would make every input inside a shadow root look covered.
+    const hit = LocalHints.getElementFromPoint(x, y);
+    const contains = DomUtils.composedContains;
+    return hit != null && !contains(el, hit) && !contains(hit, el) &&
+      !Array.from(el.labels || []).some((label) => contains(label, hit));
   },
 
   // When a popup is open, only its inputs can be used; everything behind it is left out.
@@ -802,9 +801,11 @@ const SmartInputFocus = {
   // If that would leave nothing, all of `inputs` are returned.
   scopeToPopup(inputs) {
     const popup = this.topDialog(inputs);
-    const scoped = popup ? inputs.filter((el) => popup.contains(el)) : inputs;
+    const scoped = popup
+      ? inputs.filter((el) => DomUtils.composedContains(popup, el))
+      : inputs;
     const reachable = scoped.filter((el) =>
-      el.closest('[inert], [aria-hidden="true"]') == null && !this.isCovered(el)
+      DomUtils.composedClosest(el, '[inert], [aria-hidden="true"]') == null && !this.isCovered(el)
     );
     return reachable.length > 0 ? reachable : scoped;
   },
@@ -817,7 +818,7 @@ const SmartInputFocus = {
     // 1. If a dialog containing inputs is open (e.g. a Facebook post), only consider its inputs.
     const dialog = this.topDialog(candidates);
     if (dialog != null) {
-      candidates = candidates.filter((el) => dialog.contains(el));
+      candidates = candidates.filter((el) => DomUtils.composedContains(dialog, el));
     }
     if (candidates.length === 1) {
       return { chosen: candidates[0], candidates };
@@ -859,7 +860,7 @@ const SmartInputFocus = {
     const onKeyDown = (event) => {
       if (
         event.key !== "Enter" || event.shiftKey || event.isComposing ||
-        document.activeElement !== element && !element.contains(document.activeElement)
+        !DomUtils.composedContains(element, DomUtils.getDeepActiveElement())
       ) {
         return;
       }
@@ -881,7 +882,8 @@ globalThis.addEventListener("mousedown", (event) => {
   SmartInputFocus.lastClick = {
     x: event.clientX,
     y: event.clientY,
-    target: event.target,
+    // The first entry of the path is the real target even when it's inside a shadow root.
+    target: event.composedPath?.()[0] ?? event.target,
     time: Date.now(),
   };
 }, true);
@@ -1006,10 +1008,11 @@ class FocusSelector extends Mode {
   exit() {
     super.exit();
     DomUtils.removeElement(this.hintContainerEl);
-    if (document.activeElement && DomUtils.isEditable(document.activeElement)) {
+    const activeElement = DomUtils.getDeepActiveElement();
+    if (activeElement && DomUtils.isEditable(activeElement)) {
       return new InsertMode({
         singleton: "post-find-mode/focus-input",
-        targetElement: document.activeElement,
+        targetElement: activeElement,
         indicator: false,
       });
     }
