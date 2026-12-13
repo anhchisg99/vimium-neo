@@ -199,16 +199,33 @@ class FindMode extends Mode {
     }
 
     const textNodes = getAllTextNodes();
-    const matchedNodes = textNodes.filter((node) => {
-      return node.textContent.match(pattern);
-    });
-    const regexMatches = matchedNodes.map((node) => node.textContent.match(pattern));
+    let matchedNodes, regexMatches;
+    if (this.onlyVisible()) {
+      // Only the matches which can currently be seen. regexMatchStarts holds where each of them
+      // begins in its text node, since the ones that can't be seen are left out.
+      const visible = getVisibleMatches(textNodes, pattern);
+      matchedNodes = visible.nodes;
+      regexMatches = visible.matches;
+      this.query.regexMatchStarts = visible.starts;
+    } else {
+      matchedNodes = textNodes.filter((node) => {
+        return node.textContent.match(pattern);
+      });
+      regexMatches = matchedNodes.map((node) => node.textContent.match(pattern));
+      this.query.regexMatchStarts = null;
+    }
     this.query.regexMatches = regexMatches;
     this.query.regexPattern = pattern;
     this.query.regexMatchedNodes = matchedNodes;
     this.updateActiveRegexIndices();
 
     return this.query.matchCount = regexMatches != null ? regexMatches.flat().length : null;
+  }
+
+  // True if find should only match text which is currently visible on screen. This is the
+  // "findOnlyInViewport" option.
+  static onlyVisible() {
+    return Settings.get("findOnlyInViewport");
   }
 
   // set activeRegexIndices near the latest selection
@@ -311,10 +328,12 @@ class FindMode extends Mode {
       const [row, col] = this.query.activeRegexIndices;
       const node = this.query.regexMatchedNodes[row];
       const text = node.textContent;
-      const matchIndices = getRegexMatchIndices(text, this.query.regexPattern);
+      const matchIndices = this.query.regexMatchStarts?.[row] ??
+        getRegexMatchIndices(text, this.query.regexPattern);
       if (matchIndices.length > 0) {
         const startIndex = matchIndices[col];
-        result = highlight(node, startIndex, query.length);
+        // A match which is already on screen doesn't need the page to scroll to it.
+        result = highlight(node, startIndex, query.length, { scroll: !this.onlyVisible() });
       }
     }
 
@@ -366,7 +385,55 @@ class FindMode extends Mode {
     return FindMode.saveQuery();
   }
 
+  // The "next" and "previous" commands when find is limited to the visible area. The visible area
+  // changes as the user scrolls, so the matches are worked out again each time. The target is then
+  // the next visible match after the current selection (or the previous one before it), wrapping
+  // around at the ends.
+  static findNextVisible(backwards) {
+    const rawQuery = FindModeHistory.getQuery();
+    if (!rawQuery) {
+      HUD.show("No query to find.", 1000);
+      return;
+    }
+
+    Marks.setPreviousPosition();
+    const matchCount = FindMode.updateQuery(rawQuery);
+    const { regexMatches, regexMatchedNodes: nodes, regexMatchStarts: starts } = FindMode.query;
+    // Every visible match as [row, col], in page order.
+    const all = matchCount ? regexMatches.flatMap((row, i) => row.map((_, j) => [i, j])) : [];
+    if (all.length === 0) {
+      FindMode.query.hasResults = false;
+      return HUD.show(`No visible matches for '${rawQuery}'`, 1000);
+    }
+
+    const selection = globalThis.getSelection();
+    const selected = selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
+    // -1, 0 or 1: whether the match starts before, in, or after the selection.
+    const compare = ([row, col]) => {
+      try {
+        return selected ? selected.comparePoint(nodes[row], starts[row][col]) : 1;
+      } catch {
+        return 1; // The selection is somewhere we can't compare with, such as a shadow root.
+      }
+    };
+    // With a caret, a match starting right at it is next. With a selected match, it's the next one.
+    const isNext = (match) => compare(match) === 1 || (selected?.collapsed && compare(match) === 0);
+    const target = backwards
+      ? (all.findLast((match) => compare(match) === -1) ?? all[all.length - 1])
+      : (all.find(isNext) ?? all[0]);
+
+    FindMode.query.activeRegexIndices = target;
+    const [row, col] = target;
+    FindMode.query.hasResults = FindMode.execute(regexMatches[row][col], { backwards });
+    focusFoundLink();
+    return newPostFindMode();
+  }
+
   static findNext(backwards) {
+    if (FindMode.onlyVisible()) {
+      return FindMode.findNextVisible(backwards);
+    }
+
     // Bail out if we don't have any query text.
     const nextQuery = FindMode.getQuery(backwards);
     if (!nextQuery) {
@@ -461,8 +528,9 @@ const getRegexMatchIndices = (text, regex) => {
   return indices;
 };
 
-// Highlights text starting from the given startIndex with the specified length.
-const highlight = (textNode, startIndex, length) => {
+// Highlights text starting from the given startIndex with the specified length. Unless
+// `scroll` is false, the page is scrolled so that the highlighted text is in view.
+const highlight = (textNode, startIndex, length, { scroll = true } = {}) => {
   if (startIndex === -1) {
     return false;
   }
@@ -475,7 +543,7 @@ const highlight = (textNode, startIndex, length) => {
 
   // Ensure the highlighted element is visible within the viewport.
   const rect = range.getBoundingClientRect();
-  if (rect.top < 0 || rect.bottom > globalThis.innerHeight) {
+  if (scroll && (rect.top < 0 || rect.bottom > globalThis.innerHeight)) {
     const screenHeight = globalThis.innerHeight;
     globalThis.scrollTo({
       top: globalThis.scrollY + rect.top + rect.height / 2 - screenHeight / 2,
@@ -486,6 +554,114 @@ const highlight = (textNode, startIndex, length) => {
   }
 
   return true;
+};
+
+// The part of the screen in which `element`'s content can be seen: the viewport, narrowed by every
+// ancestor which clips its content (overflow other than visible), such as a scrollable chat panel.
+// An absolutely positioned element is only clipped by its containing block and the ancestors above
+// it, and a fixed element only by the viewport. Returns null if nothing of it can be seen. `cache`
+// remembers the answer for each element, since many text nodes share their ancestors.
+const getClipRect = (element, viewport, cache) => {
+  if (element == null || element === document.body || element === document.documentElement) {
+    return viewport;
+  }
+  if (cache.has(element)) {
+    return cache.get(element);
+  }
+  const style = globalThis.getComputedStyle(element);
+  let clip;
+  if (style.position === "fixed") {
+    clip = viewport;
+  } else if (style.position === "absolute") {
+    let container = element.parentElement;
+    while (
+      container && container !== document.body && container !== document.documentElement &&
+      globalThis.getComputedStyle(container).position === "static"
+    ) {
+      container = container.parentElement;
+    }
+    clip = getClipRect(container, viewport, cache);
+  } else {
+    clip = getClipRect(element.parentElement, viewport, cache);
+  }
+
+  const clipsX = style.overflowX !== "visible";
+  const clipsY = style.overflowY !== "visible";
+  // Overflow doesn't apply to inline boxes, and display: contents elements have no box.
+  const hasBox = !style.display.startsWith("inline") && style.display !== "contents";
+  if (clip && hasBox && (clipsX || clipsY)) {
+    const rect = element.getBoundingClientRect();
+    clip = {
+      left: clipsX ? Math.max(clip.left, rect.left) : clip.left,
+      right: clipsX ? Math.min(clip.right, rect.right) : clip.right,
+      top: clipsY ? Math.max(clip.top, rect.top) : clip.top,
+      bottom: clipsY ? Math.min(clip.bottom, rect.bottom) : clip.bottom,
+    };
+    if (clip.right <= clip.left || clip.bottom <= clip.top) {
+      clip = null;
+    }
+  }
+  cache.set(element, clip);
+  return clip;
+};
+
+// Whether `rect` has some area inside `clip`.
+const overlapsClip = (rect, clip) =>
+  rect.width > 0 && rect.height > 0 && rect.right > clip.left && rect.left < clip.right &&
+  rect.bottom > clip.top && rect.top < clip.bottom;
+
+// Finds the matches of `pattern` which can be seen on screen right now, for the "find only in the
+// visible area" option. Returns three arrays with one entry per text node that has such a match:
+// the node, the texts of its visible matches, and where each of them starts in the node.
+const getVisibleMatches = (textNodes, pattern) => {
+  const viewport = {
+    left: 0,
+    top: 0,
+    right: globalThis.innerWidth,
+    bottom: globalThis.innerHeight,
+  };
+  const clipCache = new Map();
+  const range = document.createRange();
+  const result = { nodes: [], matches: [], starts: [] };
+
+  for (const node of textNodes) {
+    const text = node.textContent;
+    const found = [];
+    pattern.lastIndex = 0;
+    let match;
+    while ((match = pattern.exec(text)) !== null) {
+      if (!match[0]) {
+        break;
+      }
+      found.push(match);
+    }
+    pattern.lastIndex = 0;
+    if (found.length === 0) {
+      continue;
+    }
+
+    const clip = getClipRect(node.parentElement, viewport, clipCache);
+    if (clip == null) {
+      continue;
+    }
+    // Most nodes are far off screen. Rule those out with a single measurement.
+    range.selectNodeContents(node);
+    if (!overlapsClip(range.getBoundingClientRect(), clip)) {
+      continue;
+    }
+
+    const visible = found.filter((m) => {
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      return Array.from(range.getClientRects()).some((rect) => overlapsClip(rect, clip));
+    });
+    if (visible.length > 0) {
+      result.nodes.push(node);
+      result.matches.push(visible.map((m) => m[0]));
+      result.starts.push(visible.map((m) => m.index));
+    }
+  }
+  return result;
 };
 
 const getAllTextNodes = () => {

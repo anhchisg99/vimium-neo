@@ -192,6 +192,18 @@ b: http://b.com/?q=%s description
 
         <h2></h2>
         <label class="boolean-label">
+          <input name="findOnlyInViewport" type="checkbox" />
+          Find only in the visible area of the page
+        </label>
+        <div class="example">
+          When enabled, Vimium's find (<code>/</code>, <code>n</code>, <code>N</code>) only matches
+          text that is on screen right now, counts only those matches, and never scrolls the page
+          to a result. On macOS, <code>Cmd+F</code> then opens Vimium's find bar instead of the
+          browser's, when no input is focused.
+        </div>
+
+        <h2></h2>
+        <label class="boolean-label">
           <input name="ignoreKeyboardLayout" type="checkbox" />
           Ignore keyboard layout
         </label>

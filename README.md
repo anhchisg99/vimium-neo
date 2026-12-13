@@ -274,6 +274,26 @@ Catppuccin Frappe: nền `#a6d189`, chữ và viền `#292c3c`. Muốn đổi m�
 `vimiumInputNumber` trong [vimium.css](content_scripts/vimium.css). Ô "CSS for Vimium UI" trong
 Options không ảnh hưởng tới các số này.
 
+**Tìm kiếm chỉ trong vùng nhìn thấy (Cmd+F)**, bật trong Options → "Find only in the visible area of
+the page" (mặc định **tắt**). Cài đặt tên `findOnlyInViewport`, xử lý ở
+[mode_find.js](content_scripts/mode_find.js).
+- Khi bật, find của Vimium (`/`, `n`, `N`) chỉ khớp chữ đang hiện trên màn hình. Số kết quả trong HUD
+  chỉ đếm các kết quả đó, và Vimium **không cuộn** trang tới kết quả.
+- "Đang nhìn thấy" nghĩa là nằm trong viewport và không bị cắt bởi vùng cuộn con. Ví dụ tin nhắn đã
+  cuộn khuất trong một khung chat không được tính, dù khung đó đang ở trong màn hình. Chữ ẩn
+  (`display: none`, `visibility: hidden`) cũng không tính. Kết quả nằm **một phần** trong màn hình
+  vẫn được tính.
+- `n`/`N` tính lại vùng nhìn thấy mỗi lần bấm nên theo kịp khi bạn cuộn: nhảy tới kết quả kế tiếp
+  (hoặc trước đó) sau vị trí đang chọn rồi quay vòng. Không có kết quả nào thấy được thì báo "No
+  visible matches". Chữ chỉ có ở dưới màn hình sẽ không được tìm thấy.
+- **Cmd+F** (chỉ macOS, chỉ khi bật tùy chọn này) mở thanh find của Vimium thay cho thanh find của
+  Chrome. Bấm Cmd+F lần nữa khi thanh find đang mở thì chọn sẵn chữ đang tìm để gõ đè. Khi đang
+  focus một ô nhập, Cmd+F vẫn dành cho trình duyệt. Nếu bạn tự gán `<m-f>` trong Custom key mappings
+  thì phép gán của bạn được ưu tiên. Windows/Linux dùng `/`, vì `Ctrl+F` đã là phím cuộn trang.
+- Tắt tùy chọn thì mọi thứ về như cũ: find tìm toàn trang, cuộn tới kết quả, và Cmd+F mở thanh find
+  của Chrome.
+- Chưa hỗ trợ: chữ trong Shadow DOM và iframe (find của Vimium vốn không tìm trong đó).
+
 **Google Translate (`translate.google.com`)**, file [google_translate.js](content_scripts/google_translate.js):
 - Ô nhập nguồn không thể focus bằng click, Tab, hay do chính trang gọi. Cách duy nhất là nhấn
   **Enter** ở normal mode.

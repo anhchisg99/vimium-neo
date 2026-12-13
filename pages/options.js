@@ -5,6 +5,7 @@ import * as userSearchEngines from "../background_scripts/user_search_engines.js
 
 const options = {
   filterLinkHints: "boolean",
+  findOnlyInViewport: "boolean",
   grabBackFocus: "boolean",
   hideHud: "boolean",
   hideUpdateNotifications: "boolean",

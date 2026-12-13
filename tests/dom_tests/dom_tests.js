@@ -1425,6 +1425,139 @@ context("Mode utilities", () => {
   });
 });
 
+context("Find only in the visible area", () => {
+  const testDiv = () => document.getElementById("test-div");
+  // Places text at a fixed position on screen, or far below it.
+  const onScreen = (text, top = 10, left = 10) =>
+    `<div style="position: fixed; top: ${top}px; left: ${left}px">${text}</div>`;
+  const offScreen = (text) => `<div style="position: absolute; top: 6000px">${text}</div>`;
+  // The matches for `query`, as reported to the HUD.
+  const count = (query) => FindMode.updateQuery(query);
+
+  setup(() => {
+    initializeModeState();
+    stub(globalThis, "windowIsFocused", () => true);
+  });
+
+  teardown(() => {
+    getSelection().removeAllRanges();
+    testDiv().innerHTML = "";
+  });
+
+  should("count every match when the option is off", () => {
+    stubSettings("findOnlyInViewport", false);
+    testDiv().innerHTML = onScreen("qzx qzx") + offScreen("qzx");
+    assert.equal(3, count("qzx"));
+  });
+
+  should("only count matches which are on screen when the option is on", () => {
+    stubSettings("findOnlyInViewport", true);
+    testDiv().innerHTML = onScreen("qzx qzx") + offScreen("qzx");
+    assert.equal(2, count("qzx"));
+  });
+
+  should("leave out text which is to the side of the screen", () => {
+    stubSettings("findOnlyInViewport", true);
+    testDiv().innerHTML = onScreen("qzx") + onScreen("qzx", 60, 20000);
+    assert.equal(1, count("qzx"));
+  });
+
+  should("keep a match which is only partly on screen", () => {
+    stubSettings("findOnlyInViewport", true);
+    testDiv().innerHTML = onScreen("qzx", -8);
+    assert.equal(1, count("qzx"));
+  });
+
+  should("leave out text which a scrolling ancestor has clipped away", () => {
+    stubSettings("findOnlyInViewport", true);
+    testDiv().innerHTML = `<div id="box" style="position: fixed; top: 100px; left: 10px;
+      width: 200px; height: 30px; overflow: auto"><div style="height: 20px">qzx shown</div>
+      <div style="height: 300px"></div><div style="height: 20px">qzx clipped</div></div>`;
+    assert.equal(1, count("qzx"));
+    document.getElementById("box").scrollTop = 1000;
+    assert.equal(1, count("qzx"));
+    assert.equal("qzx clipped", FindMode.query.regexMatchedNodes[0].textContent);
+  });
+
+  should("leave out text inside an element which is hidden", () => {
+    stubSettings("findOnlyInViewport", true);
+    testDiv().innerHTML = onScreen("qzx") + `<div style="display: none">qzx</div>` +
+      `<div style="position: fixed; top: 80px; overflow: hidden; height: 0">qzx</div>`;
+    assert.equal(1, count("qzx"));
+  });
+
+  should("match regular expressions too", () => {
+    stubSettings("findOnlyInViewport", true);
+    stubSettings("regexFindMode", true);
+    testDiv().innerHTML = onScreen("qzx1 qzx2") + offScreen("qzx3");
+    assert.equal(2, count("qzx\\d"));
+  });
+
+  should("not scroll to a match which is only partly on screen", () => {
+    stubSettings("findOnlyInViewport", true);
+    stub(FindModeHistory, "getQuery", () => "qzx");
+    // The filler makes the page tall enough to scroll.
+    testDiv().innerHTML = offScreen("filler") +
+      `<div style="position: absolute; top: 195px">qzx</div>`;
+    globalThis.scrollTo(0, 200);
+    FindMode.findNext(false);
+    assert.equal("qzx", getSelection().toString());
+    assert.equal(200, globalThis.scrollY);
+    globalThis.scrollTo(0, 0);
+  });
+
+  context("next and previous", () => {
+    setup(() => {
+      stubSettings("findOnlyInViewport", true);
+      stub(FindModeHistory, "getQuery", () => "qzx");
+      testDiv().innerHTML = onScreen("one qzx", 10) + onScreen("two qzx qzx", 60) +
+        offScreen("qzx");
+    });
+
+    // The text before the selected match, which tells the matches apart.
+    const where = () => {
+      const selection = getSelection();
+      return selection.anchorNode.textContent.slice(0, selection.anchorOffset).trim();
+    };
+
+    should("visit only the visible matches, in order, and wrap around", () => {
+      const visited = [];
+      for (let i = 0; i < 4; i++) {
+        FindMode.findNext(false);
+        visited.push(where());
+      }
+      assert.equal(["one", "two", "two qzx", "one"], visited);
+    });
+
+    should("go backwards", () => {
+      const visited = [];
+      for (let i = 0; i < 4; i++) {
+        FindMode.findNext(true);
+        visited.push(where());
+      }
+      assert.equal(["two qzx", "two", "one", "two qzx"], visited);
+    });
+
+    should("not scroll the page", () => {
+      const scrollY = globalThis.scrollY;
+      FindMode.findNext(false);
+      FindMode.findNext(false);
+      assert.equal(scrollY, globalThis.scrollY);
+    });
+
+    should("start from where the cursor is", () => {
+      const node = testDiv().querySelectorAll("div")[1].firstChild;
+      const range = document.createRange();
+      range.setStart(node, 2);
+      range.collapse(true);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      FindMode.findNext(false);
+      assert.equal("two", where());
+    });
+  });
+});
+
 context("PostFindMode", () => {
   let postFindMode;
 

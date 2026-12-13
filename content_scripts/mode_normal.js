@@ -47,6 +47,16 @@ class NormalMode extends KeyHandlerMode {
     ) {
       event.preventDefault();
     }
+    // With the "find only in the visible area" option on, Cmd+F opens Vimium's find (which is
+    // limited to the visible area) rather than the browser's. A mapping of the user's own wins.
+    if (
+      keyChar === "<m-f>" && KeyboardUtils.platform === "Mac" &&
+      Settings.get("findOnlyInViewport") && !this.isMappedKey(keyChar) &&
+      !this.isPassKey(keyChar)
+    ) {
+      NormalModeCommands.enterFindMode();
+      return this.suppressEvent;
+    }
     const result = super.onKeydown(event);
     // Keys which Vimium doesn't map are swallowed on AI chat sites so they can't be typed into the
     // chat input. Keys the user has listed as pass keys still reach the page.

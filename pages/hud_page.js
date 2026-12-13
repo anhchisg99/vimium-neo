@@ -48,6 +48,22 @@ export function onKeyEvent(event) {
     return;
   }
 
+  // With the "find only in the visible area" option on, Cmd+F opens this find bar. Pressing it
+  // again shouldn't bring up the browser's find bar on top; like the browser, select the query so
+  // that it can be typed over.
+  if (
+    event.type === "keydown" && event.metaKey && event.key.toLowerCase() === "f" &&
+    KeyboardUtils.platform === "Mac" && Settings.isLoaded() && Settings.get("findOnlyInViewport")
+  ) {
+    const range = document.createRange();
+    range.selectNodeContents(inputEl);
+    const selection = globalThis.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    DomUtils.suppressEvent(event);
+    return false;
+  }
+
   if (
     (KeyboardUtils.isBackspace(event) && (inputEl.textContent.length === 0)) ||
     (event.key === "Enter") || KeyboardUtils.isEscape(event)
