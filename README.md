@@ -232,6 +232,12 @@ command mới đều có trong help dialog (`?`).
   Enter, Space, phím có Ctrl/Cmd/Alt, phím chức năng (Esc, Tab, mũi tên...), phím bạn đã khai báo là
   pass key, và mọi phím khi bạn đang ở trong một ô nhập. Trang không nằm trong danh sách host thì
   hành vi không đổi.
+- Trên `claude.ai`, khi gửi prompt đầu tiên của hội thoại mới, trang chuyển sang URL của hội thoại
+  rồi tự focus vào ô chat mới render, khiến bạn quay lại insert mode ngay khi muốn cuộn hay điều
+  hướng. Vì vậy sau khi nhấn Enter (không Shift) trong một ô nhập, ô nhập nào lấy focus trong 5 giây
+  tiếp theo sẽ bị bỏ focus, cho tới khi bạn nhấn phím khác hoặc click. `GrabBackFocus` không xử lý
+  được trường hợp này vì nó chỉ chạy lại sau khi click link. Xem `BlurRefocusAfterSubmit` trong
+  [vimium_frontend.js](content_scripts/vimium_frontend.js).
 
 **Shift+Option+I: `focusInputByNumber`**
 - Luôn hiện số cho mọi input đang nhìn thấy, kể cả khi chỉ có một.

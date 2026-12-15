@@ -122,6 +122,68 @@ class GrabBackFocus extends Mode {
   }
 }
 
+function isClaudeSite() {
+  const host = globalThis.location?.hostname || "";
+  return host === "claude.ai" || host.endsWith(".claude.ai");
+}
+
+// On claude.ai, sending the first prompt of a new conversation moves the page to the
+// conversation's URL, and the page then focuses the chat input it renders there. That puts the user
+// back into insert mode right after sending, when they want to scroll or navigate with Vimium.
+// (GrabBackFocus doesn't help: it exits on the first key the user presses, and it only starts again
+// after a click on a link, not after this navigation.)
+//
+// So: when <enter> is pressed in an editable element, blur any editable element which takes the
+// focus within the next few seconds, until the user presses another key or clicks.
+const BlurRefocusAfterSubmit = {
+  windowMs: 5000,
+  // The time at which <enter> was last pressed in an editable element, or null if we're not
+  // watching for a refocus.
+  submittedAt: null,
+
+  handler: {
+    _name: "blur-refocus-after-submit",
+
+    keydown(event) {
+      const state = BlurRefocusAfterSubmit;
+      // A key other than a submitting <enter> means the user is interacting again.
+      state.submittedAt = isClaudeSite() && event.key === "Enter" && !event.shiftKey &&
+          !event.isComposing && DomUtils.isEditable(DomUtils.getDeepActiveElement())
+        ? Date.now()
+        : null;
+      return handlerStack.continueBubbling;
+    },
+
+    mousedown() {
+      BlurRefocusAfterSubmit.submittedAt = null;
+      return handlerStack.continueBubbling;
+    },
+
+    focus(event) {
+      const state = BlurRefocusAfterSubmit;
+      if (state.submittedAt == null) {
+        return handlerStack.continueBubbling;
+      }
+      if (Date.now() - state.submittedAt > state.windowMs) {
+        state.submittedAt = null;
+        return handlerStack.continueBubbling;
+      }
+      // The first entry of the path is the real target even when it's inside a shadow root.
+      const target = event.composedPath?.()[0] ?? event.target;
+      if (!DomUtils.isEditable(target)) {
+        return handlerStack.continueBubbling;
+      }
+      target.blur();
+      return handlerStack.suppressEvent;
+    },
+  },
+
+  install() {
+    this.submittedAt = null;
+    handlerStack.push(this.handler);
+  },
+};
+
 // Pages can load new content dynamically and change the displayed URL using history.pushState.
 // Since this can often be indistinguishable from an actual new page load for the user, we should
 // also re-start GrabBackFocus for these as well. This fixes issue #1622.
@@ -169,6 +231,7 @@ function installModes() {
   if (isEnabledForUrl) {
     new GrabBackFocus();
   }
+  BlurRefocusAfterSubmit.install();
   // Return the normalMode object (for the tests).
   return normalMode;
 }

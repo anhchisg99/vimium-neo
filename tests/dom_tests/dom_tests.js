@@ -1704,3 +1704,77 @@ context("GrabBackFocus", () => {
     assert.isTrue(DomUtils.isEditable(document.activeElement));
   });
 });
+
+context("Blur refocus after submit (claude.ai)", () => {
+  const input = () => document.getElementById("input");
+  const otherInput = () => document.getElementById("other-input");
+
+  setup(() => {
+    document.getElementById("test-div").innerHTML =
+      "<input type='text' id='input'/><input type='text' id='other-input'/>";
+    stubSettings("grabBackFocus", false);
+    stub(globalThis, "isClaudeSite", () => true);
+    initializeModeState();
+  });
+
+  teardown(() => document.getElementById("test-div").innerHTML = "");
+
+  should("blur an input which takes the focus after <enter> is pressed in an input", () => {
+    input().focus();
+    sendKeyboardEvent("Enter");
+    // The page replaces the chat input with a new one and focuses it.
+    otherInput().focus();
+    assert.isFalse(DomUtils.isEditable(document.activeElement));
+  });
+
+  should("not blur an input which takes the focus without <enter> having been pressed", () => {
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+
+  should("not blur once the user has pressed another key", () => {
+    input().focus();
+    sendKeyboardEvent("Enter");
+    sendKeyboardEvent("a");
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+
+  should("not blur once the user has clicked", () => {
+    input().focus();
+    sendKeyboardEvent("Enter");
+    handlerStack.bubbleEvent("mousedown", { target: document.body });
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+
+  should("not treat shift+<enter> as a submit", () => {
+    input().focus();
+    sendKeyboardEvent("Enter", "keydown", { shiftKey: true });
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+
+  should("not blur when <enter> is pressed outside an input", () => {
+    document.activeElement?.blur();
+    sendKeyboardEvent("Enter");
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+
+  should("not blur an input which takes the focus long after <enter>", () => {
+    input().focus();
+    sendKeyboardEvent("Enter");
+    BlurRefocusAfterSubmit.submittedAt -= BlurRefocusAfterSubmit.windowMs + 1;
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+
+  should("do nothing on other sites", () => {
+    stub(globalThis, "isClaudeSite", () => false);
+    input().focus();
+    sendKeyboardEvent("Enter");
+    otherInput().focus();
+    assert.equal(otherInput(), document.activeElement);
+  });
+});
